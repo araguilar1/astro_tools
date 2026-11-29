@@ -9,6 +9,7 @@ States are 6-vectors [x, y, z, vx, vy, vz] relative to the central body.
 Functions
 ---------
 circularVelocity         : circular orbit speed at radius r
+circularVelocityJ2       : local circular speed with the central body's J2 term
 escapeVelocity           : escape speed at radius r
 specificEnergy           : specific orbital energy of a state
 semiMajorAxis            : semi-major axis of a state (negative for hyperbolas)
@@ -18,6 +19,9 @@ apoapsisRadius           : apoapsis radius of a state (inf for open orbits)
 flightPathAngle          : flight path angle (angle of velocity above local horizontal)
 trueAnomaly              : true anomaly of a state
 timeSincePeriapsis       : signed time since periapsis passage (elliptic and hyperbolic)
+timeFromPeriapsis        : signed time since periapsis at a true anomaly, from e and a
+trueAnomalyAtRadius      : true anomaly at which a conic reaches a radius
+timeToRadius             : time of flight until a state next reaches a radius (outbound or inbound)
 orbitalPeriod            : period of an elliptic orbit
 stumpffC                 : Stumpff function C(z)
 stumpffS                 : Stumpff function S(z)
@@ -51,6 +55,35 @@ def circularVelocity(mu, r):
         Circular speed sqrt(mu / r)
     """
     return np.sqrt(mu / r)
+
+
+def circularVelocityJ2(mu, r, j2, r_body, sin_lat):
+    """
+    Local circular speed with the central body's J2 term
+
+    With J2 a "circular" orbit is not Keplerian. The speed that balances the local radial gravity,
+    g_r = mu / r^2 [1 - 1.5 J2 (R / r)^2 (3 sin^2(lat) - 1)], is v = sqrt(r g_r). Measure departure delta-V from a
+    parking orbit against this speed, not sqrt(mu / r).
+
+    Parameters
+    ----------
+    mu : float
+        Gravitational parameter
+    r : float
+        Orbit radius
+    j2 : float
+        Central body J2 coefficient
+    r_body : float
+        Central body reference (equatorial) radius
+    sin_lat : float
+        Sine of the latitude of the point (relative to the body's equator)
+
+    Returns
+    -------
+    v : float
+        Local circular speed
+    """
+    return np.sqrt(mu / r * (1.0 - 1.5 * j2 * (r_body / r) ** 2 * (3.0 * sin_lat**2 - 1.0)))
 
 
 def escapeVelocity(mu, r):
@@ -240,8 +273,29 @@ def timeSincePeriapsis(state, mu):
         Time since periapsis. Negative before periapsis. For elliptic orbits it is in (-P/2, P/2].
     """
     e = np.linalg.norm(eccentricityVector(state, mu))
-    nu = trueAnomaly(state, mu)
-    a = semiMajorAxis(state, mu)
+    return timeFromPeriapsis(trueAnomaly(state, mu), e, semiMajorAxis(state, mu), mu)
+
+
+def timeFromPeriapsis(nu, e, a, mu):
+    """
+    Signed time since periapsis at a true anomaly
+
+    Parameters
+    ----------
+    nu : float
+        True anomaly (rad), in (-pi, pi] for elliptic orbits
+    e : float
+        Eccentricity (elliptic or hyperbolic, not parabolic)
+    a : float
+        Semi-major axis (negative for hyperbolas)
+    mu : float
+        Gravitational parameter
+
+    Returns
+    -------
+    t : float
+        Time since periapsis, negative before periapsis
+    """
     if e < 1.0:
         E = 2.0 * np.arctan(np.sqrt((1.0 - e) / (1.0 + e)) * np.tan(nu / 2.0))
         return (E - e * np.sin(E)) / np.sqrt(mu / a**3)
@@ -249,6 +303,63 @@ def timeSincePeriapsis(state, mu):
         F = 2.0 * np.arctanh(np.sqrt((e - 1.0) / (e + 1.0)) * np.tan(nu / 2.0))
         return (e * np.sinh(F) - F) / np.sqrt(mu / (-a) ** 3)
     raise ValueError("Parabolic orbits are not supported")
+
+
+def trueAnomalyAtRadius(radius, e, p):
+    """
+    Return the true anomaly at which a conic reaches a radius
+
+    Parameters
+    ----------
+    radius : float
+        Target radius
+    e : float
+        Eccentricity (non-zero)
+    p : float
+        Semi-latus rectum h^2 / mu
+
+    Returns
+    -------
+    nu : float
+        True anomaly in [0, pi] on the outbound branch (the inbound branch is -nu), or NaN if the conic never reaches
+        the radius
+    """
+    cos_nu = (p / radius - 1.0) / e
+    return np.arccos(cos_nu) if abs(cos_nu) <= 1.0 else np.nan
+
+
+def timeToRadius(state, radius, mu, outbound=True):
+    """
+    Time of flight until a state next reaches a radius
+
+    Parameters
+    ----------
+    state : array_like
+        6-vector [r, v] (not on a circular orbit)
+    radius : float
+        Target radius
+    mu : float
+        Gravitational parameter
+    outbound : bool
+        Crossing moving away from the central body (True) or toward it (False)
+
+    Returns
+    -------
+    dt : float
+        Time of flight in [0, period), or NaN if the radius is never reached on that branch in the future (outside
+        [periapsis, apoapsis], or behind on an open orbit)
+    """
+    state = np.asarray(state, dtype=float)
+    h = np.linalg.norm(np.cross(state[0:3], state[3:6]))
+    e = np.linalg.norm(eccentricityVector(state, mu))
+    a = semiMajorAxis(state, mu)
+    nu = trueAnomalyAtRadius(radius, e, h**2 / mu)
+    if np.isnan(nu):
+        return np.nan
+    dt = timeFromPeriapsis(nu if outbound else -nu, e, a, mu) - timeSincePeriapsis(state, mu)
+    if dt < 0.0:
+        dt = dt + orbitalPeriod(state, mu) if e < 1.0 else np.nan
+    return dt
 
 
 def orbitalPeriod(state, mu):

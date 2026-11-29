@@ -13,14 +13,25 @@ over a week). This model instead pairs each perturbing body's direct term with i
 
 which is exact for the chosen set of bodies.
 
+EphemerisNBody.from_spice builds the frame and the ODE in one call. The model also converts between model units, SI,
+and epochs, gives the perturbing bodies' states (as SPICE queries, or as ASSET interpolated functions of model time for
+use in constraints), and maps whole trajectories to and from a CR3BP through the instantaneous rotating frame (to seed
+ephemeris corrections with CR3BP solutions). The SI helpers assume the frame was built in SI units (m, m^3/s^2), the
+units getEphemerisState returns.
+
 Classes
 -------
 EphemerisNBody : P1-centered N-body ODE built on an asset_asrl NBodyFrame (state [r, v, t], non-dimensional)
 """
 
 import asset_asrl as ast
+import numpy as np
+from asset_asrl.Astro.Extensions.NBodyFrame import NBodyFrame
 from asset_asrl.Astro.Extensions.TwoBodyFrame import TwoBodyFrame
 from asset_asrl.OptimalControl import ODEBase
+
+from .. import frames
+from ..utils.spice import SECONDS_PER_DAY, getEphemerisState
 
 vf = ast.VectorFunctions
 oc = ast.OptimalControl
@@ -39,12 +50,24 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         Subset of the frame's bodies to include (default: all bodies added to the frame)
     j2 : bool
         Include the central body's J2 term (oriented by the frame's interpolated pole vector)
+
+    Attributes
+    ----------
+    central : str
+        SPICE name of the central body
+    j2 : bool
+        Whether the central body's J2 term is included
+    table_points : int
+        Default number of table points of body_state_function
     """
 
     def __init__(self, frame, bodies=None, j2=False):
         TwoBodyFrame.__init__(self, frame.P1mu, frame.lstar)
         self.Frame = frame
+        self.central = frame.P1name
         self.bodies = list(frame.AltBodyNames if bodies is None else bodies)
+        self.j2 = j2
+        self.table_points = 6000
 
         args = oc.ODEArguments(6, 0)
         r = args.XVec().head3()
@@ -64,3 +87,191 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
             accs.append(ast.Astro.J2Cartesian(self.mu, frame.P1_J2, frame.P1_Rad)(r, pole))
 
         ODEBase.__init__(self, vf.stack([v, vf.sum(accs)]), 6)
+
+    @classmethod
+    def from_spice(
+        cls,
+        central,
+        mu,
+        lstar,
+        jd_start,
+        jd_end,
+        bodies=("MOON", "SUN"),
+        j2=False,
+        n_central=4000,
+        n_bodies=6000,
+        spice_frame="J2000",
+    ):
+        """
+        Build the NBodyFrame from SPICE ephemerides (kernels must be loaded) and the ODE on it
+
+        Parameters
+        ----------
+        central : str
+            SPICE name of the central body, e.g. "EARTH" or "MOON"
+        mu : float
+            Central body gravitational parameter (m^3/s^2)
+        lstar : float
+            Length unit (m); the time unit is sqrt(lstar^3 / mu)
+        jd_start, jd_end : float
+            Time window of the ephemeris tables (TDB Julian dates). Model time 0 is jd_start. Leave margin around
+            the trajectory so an optimizer does not step off the tables.
+        bodies : sequence of str
+            Perturbing bodies (SPICE names)
+        j2 : bool
+            Include the central body's J2 term (pole from its IAU frame, so a PCK must be loaded)
+        n_central, n_bodies : int
+            Number of table points of the central body and of each perturbing body
+        spice_frame : str
+            Inertial SPICE frame of the model (default "J2000")
+
+        Returns
+        -------
+        ode : EphemerisNBody
+            The ODE, with the frame in ode.Frame
+        """
+        frame = NBodyFrame(central, mu, lstar, jd_start, jd_end, n_central, spice_frame)
+        frame.AddSpiceBodies(list(bodies), N=n_bodies)
+        if j2:
+            frame.Add_P1_J2Effect()
+        ode = cls(frame, j2=j2)
+        ode.table_points = n_bodies
+        return ode
+
+    def jd(self, t):
+        """TDB Julian date(s) of non-dimensional model time(s)."""
+        return self.Frame.JD0 + np.asarray(t) * self.tstar / SECONDS_PER_DAY
+
+    def nd_time(self, jd):
+        """Non-dimensional model time(s) of TDB Julian date(s)."""
+        return (np.asarray(jd) - self.Frame.JD0) * SECONDS_PER_DAY / self.tstar
+
+    def to_si(self, x):
+        """
+        Dimensional position, velocity, and epoch of model states
+
+        Parameters
+        ----------
+        x : array_like
+            Non-dimensional 7-vector [r, v, t], or shape (n, 7)
+
+        Returns
+        -------
+        r, v, jd : tuple
+            Position (m), velocity (m/s), and TDB Julian date, with the leading shape of x
+        """
+        x = np.asarray(x, dtype=float)
+        return x[..., 0:3] * self.lstar, x[..., 3:6] * self.vstar, self.jd(x[..., 6])
+
+    def body_state(self, name, t):
+        """
+        SPICE state of a body relative to the central body at model time(s), in m and m/s
+
+        Parameters
+        ----------
+        name : str
+            SPICE body name
+        t : float or array_like
+            Non-dimensional model time(s)
+
+        Returns
+        -------
+        state : np.ndarray
+            Shape (6,) or (n, 6)
+        """
+        return getEphemerisState(name, self.jd(t), observer=self.central, frame=self.Frame.SpiceFrame)
+
+    def body_state_function(self, name, n=None):
+        """
+        ASSET function of model time giving a body's non-dimensional state relative to the central body
+
+        Use it in constraints, e.g. the Moon state at the time of a phase boundary state X (a 7-vector argument):
+        ode.body_state_function("MOON").eval(X[6]).
+
+        Parameters
+        ----------
+        name : str
+            SPICE body name
+        n : int, optional
+            Number of table points (default table_points, the n_bodies the model was built with)
+
+        Returns
+        -------
+        func : asset_asrl.VectorFunctions.VectorFunction
+            Input [t] (1), output [r, v] (6)
+        """
+        table = self.Frame.GetSpiceBodyTable(name, self.table_points if n is None else n)
+        return ast.OptimalControl.InterpFunction_6(table).vf()
+
+    def _check_secondary(self, secondary):
+        """Raise ValueError unless the secondary differs from the central body (CR3BP maps need a P1-centered model)."""
+        if secondary.upper() == self.central.upper():
+            raise ValueError(
+                f"CR3BP mapping needs a model centered on the CR3BP's P1, not on the secondary ({secondary})"
+            )
+
+    def from_cr3bp(self, traj, mu, tstar, jd0, secondary="MOON"):
+        """
+        Map a CR3BP trajectory into the model through the instantaneous (pulsating) rotating frame
+
+        Each state is placed with the actual secondary state at its epoch, so the geometry relative to both primaries
+        is preserved (see frames.cr3bpToEphemeris). The CR3BP time is mapped to physical time with tstar. The
+        central body must be the CR3BP's P1, e.g. an Earth-centered model and the Earth-Moon CR3BP (a P2-centered
+        model raises ValueError).
+
+        Parameters
+        ----------
+        traj : array_like
+            CR3BP rotating states, shape (n, 7) [x, y, z, vx, vy, vz, t], non-dimensional
+        mu : float
+            CR3BP mass ratio
+        tstar : float
+            CR3BP time unit (s)
+        jd0 : float
+            Epoch (TDB Julian date) of CR3BP time 0
+        secondary : str
+            SPICE name of the CR3BP's P2
+
+        Returns
+        -------
+        states : np.ndarray, shape (n, 7)
+            Non-dimensional model states [r, v, t]
+        """
+        self._check_secondary(secondary)
+        traj = np.atleast_2d(np.asarray(traj, dtype=float))
+        t_si = traj[:, 6] * tstar
+        p2 = getEphemerisState(secondary, jd0 + t_si / SECONDS_PER_DAY, self.central, self.Frame.SpiceFrame)
+        out = np.empty((len(traj), 7))
+        for i, (x, xm) in enumerate(zip(traj, np.atleast_2d(p2), strict=True)):
+            inertial = frames.cr3bpToEphemeris(x, mu, xm[0:3], xm[3:6])
+            out[i, 0:3] = inertial[0:3] / self.lstar
+            out[i, 3:6] = inertial[3:6] / self.vstar
+        # model time of jd0 plus the elapsed time (avoids the round-off of a Julian date round trip)
+        out[:, 6] = self.nd_time(jd0) + t_si / self.tstar
+        return out
+
+    def to_cr3bp(self, traj, mu, secondary="MOON"):
+        """
+        Express model states in the instantaneous (pulsating) CR3BP rotating frame of the central body and secondary
+
+        Parameters
+        ----------
+        traj : array_like
+            Model states, shape (n, 7)
+        mu : float
+            CR3BP mass ratio
+        secondary : str
+            SPICE name of the CR3BP's P2
+
+        Returns
+        -------
+        rotating : np.ndarray, shape (n, 6)
+            Non-dimensional barycentric CR3BP rotating states
+        """
+        self._check_secondary(secondary)
+        traj = np.atleast_2d(np.asarray(traj, dtype=float))
+        r, v, _ = self.to_si(traj)
+        p2 = np.atleast_2d(self.body_state(secondary, traj[:, 6]))
+        return np.array(
+            [frames.ephemerisToCr3bp(np.r_[ri, vi], mu, xm[0:3], xm[3:6]) for ri, vi, xm in zip(r, v, p2, strict=True)]
+        )

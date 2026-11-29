@@ -54,6 +54,8 @@ from system import (
     X_MOON,
 )
 
+from astro_tools.frames import mirrorTrajectory
+
 
 def toMarkdown(table):
     """Render a PrettyTable as a GitHub-flavored Markdown table."""
@@ -138,7 +140,7 @@ def main():
 
     # -------------------------------------------------------------- Step 4
     stage("Step 4: Newton refinement on the two step-off phases")
-    connections = design.findConnections(branches, cuts)
+    connections = design.solveConnections(branches, cuts)
     if len(connections) == 0:
         raise RuntimeError("No heteroclinic connection found at the design energy")
     t_conn = PrettyTable()
@@ -174,7 +176,7 @@ def main():
         "The refined patch is continuous in the full state (both legs are on C exactly, so matching y and vy also "
         "matches vx): no maneuver is needed at the patch."
     )
-    mirrored = design.mirror(connections[0]["traj"])
+    mirrored = mirrorTrajectory(connections[0]["traj"])
     print(
         f"Mirror image A' (x, -y, -t): an L2 -> L1 connection above the Moon, same {connections[0]['tof']:.2f} d; "
         "A and A' form a heteroclinic cycle."

@@ -26,15 +26,17 @@ from astro_tools.utils.plotting import (
     drawBody,
     equalAxes,
     labelPoint,
+    lagrangePointMarker,
+    lineTrace,
     saveHtmlAndPng,
     styleFigure,
+    withAlpha,
 )
 
 C_L1_ORBIT, C_L2_ORBIT, C_A, C_B, C_MIRROR = PALETTE[0], PALETTE[1], PALETTE[2], PALETTE[3], PALETTE[4]
 FORBIDDEN = "#e4e3df"
 KKM = LSTAR_KM / 1.0e3  # non-dimensional length -> 10^3 km
-HOVER = "x = %{x:.2f}<br>y = %{y:.2f} [10³ km]<br>t = %{customdata:.2f} d<extra>%{fullData.name}</extra>"
-HOVER_NO_TIME = "x = %{x:.2f}<br>y = %{y:.2f} [10³ km]<extra>%{fullData.name}</extra>"
+HOVER = {"units": "[10³ km]", "t_units": "d"}  # lineTrace hover format
 
 
 def moonXY(states):
@@ -43,40 +45,30 @@ def moonXY(states):
     return (states[:, 0] - X_MOON) * KKM, states[:, 1] * KKM
 
 
-def rgba(hex_color, alpha):
-    """Hex color with transparency."""
-    h = hex_color.lstrip("#")
-    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
-
-
-def path(fig, row, col, states, name, color, width=2.0, dash="solid", t_days=None, showlegend=True, group=None):
+def path(fig, row, col, states, name, color, t_days=None, **kwargs):
     """Trajectory line in the Moon-centered frame with position (and time) hover."""
     x, y = moonXY(states)
-    fig.add_trace(
-        go.Scatter(
-            x=x,
-            y=y,
-            customdata=t_days,
-            mode="lines",
-            name=name,
-            legendgroup=group or name,
-            showlegend=showlegend,
-            line={"color": color, "width": width, "dash": dash},
-            hovertemplate=HOVER if t_days is not None else HOVER_NO_TIME,
-        ),
-        row=row,
-        col=col,
-    )
+    lineTrace(fig, row, col, x, y, name, color, t=t_days, **HOVER, **kwargs)
 
 
 def forbiddenRegion(fig, row, col, jacobi_level, name=None):
-    """Gray forbidden region at the design energy, from the package's plotZvc, shifted to Moon-centered 10^3 km."""
+    """Gray forbidden region at the design energy (zero-velocity curves), in Moon-centered 10^3 km."""
     name = name or f"Forbidden region at C = {jacobi_level} (zero-velocity curves)"
-    zvc = plotZvc(MU, jacobi_level, fill=1, x_range=(0.72, 1.28), y_max=0.3, npoints=450, color=FORBIDDEN, name=name)
-    for tr in zvc.data:
-        tr.x = (np.asarray(tr.x) - X_MOON) * KKM
-        tr.y = np.asarray(tr.y) * KKM
-        fig.add_trace(tr, row=row, col=col)
+    plotZvc(
+        MU,
+        jacobi_level,
+        fill=1,
+        fig=fig,
+        row=row,
+        col=col,
+        x_range=(0.72, 1.28),
+        y_max=0.3,
+        npoints=450,
+        color=FORBIDDEN,
+        name=name,
+        origin=X_MOON,
+        scale=KKM,
+    )
 
 
 def scene(fig, row, col, jacobi_level, orbits, points=True, legend=True, zvc=True):
@@ -101,21 +93,7 @@ def scene(fig, row, col, jacobi_level, orbits, points=True, legend=True, zvc=Tru
     drawBody(fig, row, col, (0.0, 0.0), R_MOON_KM / 1.0e3, "Moon", label_pos="above")
     if points:
         for name, x_l in (("L1", X_L1), ("L2", X_L2)):
-            fig.add_trace(
-                go.Scatter(
-                    x=[(x_l - X_MOON) * KKM],
-                    y=[0.0],
-                    mode="markers+text",
-                    text=[name],
-                    textposition="bottom center",
-                    textfont={"size": 11, "color": TEXT},
-                    marker={"symbol": "x-thin", "size": 9, "line": {"width": 2, "color": MUTED}},
-                    showlegend=False,
-                    hovertemplate=f"{name}<extra></extra>",
-                ),
-                row=row,
-                col=col,
-            )
+            lagrangePointMarker(fig, row, col, ((x_l - X_MOON) * KKM, 0.0), name)
 
 
 def axesKkm(fig, row, col, xr=(-75, 75), yr=(-58, 58)):
@@ -165,7 +143,7 @@ def figureOrbits(orbits, jacobi_level, out):
                 1,
                 dense,
                 f"{name} family (C {fam[0]['jacobi']:.3f} to {fam[-1]['jacobi']:.3f})",
-                rgba(color, 0.45),
+                withAlpha(color, 0.45),
                 width=1.0,
                 showlegend=k == 0,
                 group=f"{name} family",
@@ -237,7 +215,7 @@ def figureManifolds(orbits, branches, cuts, jacobi_level, out, n_draw=48):
                 1,
                 traj,
                 name,
-                rgba(color, 0.5),
+                withAlpha(color, 0.5),
                 width=0.9,
                 t_days=np.abs(traj[:, 6]) / DAY,
                 showlegend=k == 0,

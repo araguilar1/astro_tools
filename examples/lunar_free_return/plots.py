@@ -15,6 +15,7 @@ from mission import DAY, LD, MU_CR3BP, N_MOON, R_MOON, TSTAR_CR3BP
 from plotly.subplots import make_subplots
 
 from astro_tools import frames
+from astro_tools.utils.asset import highAccuracyIntegrator
 from astro_tools.utils.plotting import (
     BODY,
     EARTH,
@@ -28,22 +29,21 @@ from astro_tools.utils.plotting import (
     drawBody,
     equalAxes,
     labelPoint,
+    lagrangePointMarker,
+    lineTrace,
     saveHtmlAndPng,
     styleFigure,
 )
 
 KM = 1.0e-3
 KKM = 1.0e-6  # m -> 10^3 km
-HOVER_XY = "x = %{x:.1f}<br>y = %{y:.1f} [10³ km]<br>t = %{customdata:.3f} d since TLI<extra>%{fullData.name}</extra>"
-HOVER_XY_NO_TIME = "x = %{x:.1f}<br>y = %{y:.1f}<extra>%{fullData.name}</extra>"
+HOVER = {"units": "[10³ km]", "xy_digits": 1, "t_units": "d since TLI", "t_digits": 3}  # lineTrace hover format
 
 
 # ------------------------------------------------------------------ trajectory helpers
 def densifyAsset(ode, traj1, traj2, n=4000):
     """Integrate a converged two-phase solution outward from perilune for smooth, independently propagated curves."""
-    integ = ode.integrator("DOPRI87", 1.0e-5)
-    integ.setAbsTol(1.0e-13)
-    integ.setRelTol(1.0e-13)
+    integ = highAccuracyIntegrator(ode, step=1.0e-5)
     x_peri = np.array(traj1[-1])
     back = np.array(integ.integrate_dense(x_peri, traj1[0][6], n))[::-1]
     fwd = np.array(integ.integrate_dense(x_peri, traj2[-1][6], n))
@@ -69,7 +69,7 @@ def ephemerisRot(model, traj):
     earth_rot, moon_rot, inertial, moon_pos, t = [], [], [], [], []
     for x in traj:
         r, _, ts = model.toSI(x)
-        xm = model.moonState(x[6])
+        xm = model.ode.body_state("MOON", x[6])
         C = frames.instantaneousRotatingFrame(xm[0:3], xm[3:6])[0]
         earth_rot.append(C.T @ r)
         moon_rot.append(C.T @ (r - xm[0:3]))
@@ -91,10 +91,8 @@ def patchedConicCurves(pc, legs):
     allx = allx[np.unique(allx[:, 6], return_index=True)[1]]
     theta = pc["theta_m0"] + N_MOON * allx[:, 6]
     moon = LD * np.column_stack([np.cos(theta), np.sin(theta), 0 * theta])
-    # rotate each inertial position by -theta (Moon direction becomes +x)
-    c, s_ = np.cos(theta), np.sin(theta)
-    r = allx[:, 0:3]
-    rot = np.column_stack([c * r[:, 0] + s_ * r[:, 1], -s_ * r[:, 0] + c * r[:, 1], r[:, 2]])
+    # rotate each inertial position by -theta (Moon direction becomes +x); positions only, so any units and mu work
+    rot = frames.cr3bpInertialToRotating(allx[:, 0:6], theta, 0.0, center="barycenter")[:, 0:3]
     return {
         "inertial": allx[:, 0:3],
         "earth_rot": rot,
@@ -105,23 +103,9 @@ def patchedConicCurves(pc, legs):
 
 
 # ------------------------------------------------------------------ drawing helpers
-def trace(x, y, t_s, name, color, row, col, fig, dash="solid", width=2.0, showlegend=True, group=None):
-    """Add a trajectory line with position and time-since-TLI hover."""
-    fig.add_trace(
-        go.Scatter(
-            x=x,
-            y=y,
-            customdata=None if t_s is None else np.asarray(t_s) / DAY,
-            mode="lines",
-            name=name,
-            legendgroup=group or name,
-            showlegend=showlegend,
-            line={"color": color, "dash": dash, "width": width},
-            hovertemplate=HOVER_XY if t_s is not None else HOVER_XY_NO_TIME,
-        ),
-        row=row,
-        col=col,
-    )
+def trace(x, y, t_s, name, color, row, col, fig, **kwargs):
+    """Add a trajectory line with position and time-since-TLI hover (t_s in seconds, or None)."""
+    lineTrace(fig, row, col, x, y, name, color, t=None if t_s is None else np.asarray(t_s) / DAY, **HOVER, **kwargs)
 
 
 # ------------------------------------------------------------------ figures
@@ -271,21 +255,7 @@ def figureCr3bp(pc, legs, cr, pc_uncorrected, path):
     ode = cr["ode"]
     for name in ("L1", "L2"):
         p = (np.array(getattr(ode, name))[0] + MU_CR3BP) * LD * KKM
-        fig.add_trace(
-            go.Scatter(
-                x=[p],
-                y=[0],
-                mode="markers+text",
-                text=[name],
-                textposition="top center",
-                marker={"symbol": "x-thin", "size": 10, "color": MUTED, "line": {"width": 2, "color": MUTED}},
-                textfont={"color": MUTED, "size": 11},
-                showlegend=False,
-                hovertemplate=f"{name}<extra></extra>",
-            ),
-            row=1,
-            col=1,
-        )
+        lagrangePointMarker(fig, 1, 1, (p, 0.0), name, position="top center")
     labelPoint(fig, 1, 1, er[0, 0:2] * KKM, "TLI", color=PALETTE[1], position="bottom center")
     labelPoint(
         fig, 1, 1, er[-1, 0:2] * KKM, "Entry interface", color=PALETTE[1], symbol="diamond", position="top right"

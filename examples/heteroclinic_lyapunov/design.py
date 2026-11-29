@@ -5,19 +5,19 @@ Design steps of the L1 -> L2 Lyapunov heteroclinic connection in the Earth-Moon 
 
 Functions
 ---------
-solveOrbits          : L1 and L2 Lyapunov orbits at one Jacobi constant, with their families and stability
-interiorBranches     : the L1 unstable and L2 stable manifold branches that flow through the lunar region
-sectionCuts          : first cuts of both branches with the section x = 1 - mu, y < 0
-findConnections      : intersections of the two cuts, Newton-refined to zero-delta-V heteroclinic connections
-connectionTrajectory : full connection, L1 step-off -> section -> L2 step-on
-mirror               : mirror image of a trajectory under the CR3BP symmetry (an L1 -> L2 connection becomes L2 -> L1)
-verifyAsymptotics    : integrate the patch state far backward and forward; distance to each orbit vs time
-stepOffStudy         : re-solve with smaller step-off distances (patch point convergence, time of flight growth)
-energySweep          : first section cuts over a range of Jacobi constants
+solveOrbits       : L1 and L2 Lyapunov orbits at one Jacobi constant, with their families and stability
+interiorBranches  : the L1 unstable and L2 stable manifold branches that flow through the lunar region
+sectionCuts       : first cuts of both branches with the section x = 1 - mu, y < 0
+solveConnections  : intersections of the two cuts, Newton-refined to zero-delta-V heteroclinic connections
+verifyAsymptotics : integrate the patch state far backward and forward; distance to each orbit vs time
+stepOffStudy      : re-solve with smaller step-off distances (patch point convergence, time of flight growth)
+energySweep       : first section cuts over a range of Jacobi constants
+
+The generic machinery is in the package: lyapunov (orbits and families), stm.monodromyStability, ManifoldBranch
+(step-off, section cuts), connections (findConnections, connectionTrajectory), and utils.general.distanceToPolyline.
 """
 
 import numpy as np
-from scipy.spatial import cKDTree
 from system import (
     DAY,
     LSTAR_KM,
@@ -33,9 +33,12 @@ from system import (
     X_MOON,
 )
 
-from astro_tools.cr3bp_utils.connections import polylineIntersections, refineConnection
-from astro_tools.cr3bp_utils.lyapunov import highAccuracyIntegrator, lyapunovAtJacobi, lyapunovFamily
+from astro_tools.cr3bp_utils.connections import connectionTrajectory, findConnections, polylineIntersections
+from astro_tools.cr3bp_utils.lyapunov import lyapunovAtJacobi, lyapunovFamily
 from astro_tools.cr3bp_utils.manifolds import ManifoldBranch, planeEvent
+from astro_tools.cr3bp_utils.stm import monodromyStability
+from astro_tools.utils.asset import highAccuracyIntegrator
+from astro_tools.utils.general import distanceToPolyline
 
 INTEGRATOR = highAccuracyIntegrator(ODE)
 # a branch that leaves through the wrong neck is stopped well beyond it (it never reaches the lunar section first)
@@ -46,15 +49,12 @@ def orbitSummary(orbit, x_lpoint):
     """Dense orbit, monodromy eigenvalues, and size of a Lyapunov orbit."""
     dense = np.array(INTEGRATOR.integrate_dense(orbit["state0"], orbit["period"], 2000))
     _, jac = INTEGRATOR.integrate_stm(orbit["state0"], orbit["period"])
-    eig = np.linalg.eigvals(np.array(jac)[0:6, 0:6])
-    lam = float(np.max(np.abs(eig)))
+    stability = monodromyStability(np.array(jac), orbit["period"])
     return {
         **orbit,
+        **stability,
         "dense": dense,
-        "lambda_max": lam,
-        "lambda_min": float(np.min(np.abs(eig))),
-        "stability_index": 0.5 * (lam + 1.0 / lam),
-        "efold_days": orbit["period"] / np.log(lam) / DAY,
+        "efold_days": stability["efold_time"] / DAY,
         "x_extent_km": (dense[:, 0].min() * LSTAR_KM, dense[:, 0].max() * LSTAR_KM),
         "y_amplitude_km": np.abs(dense[:, 1]).max() * LSTAR_KM,
         "x_lpoint": x_lpoint,
@@ -129,11 +129,11 @@ def sectionCuts(branches, n=N_PHASES):
     """
     cuts = {}
     for key, branch in branches.items():
-        taus = np.linspace(0.0, branch.period, n, endpoint=False)
-        states = branch.to_plane(taus, 0, SECTION_X, T_MAX, STOP_EVENTS)
+        cut = branch.section_cut(n, 0, SECTION_X, T_MAX, STOP_EVENTS)
+        states = cut["states"]
         bad = (states[:, 1] > 0.0) | (np.abs(states[:, 1]) * LSTAR_KM < R_MOON_KM)
         states[bad] = np.nan
-        cuts[key] = {"tau": taus, "states": states}
+        cuts[key] = cut
     return cuts
 
 
@@ -145,94 +145,35 @@ def patchMismatch(state_a, state_b):
     )
 
 
-def findConnections(branches, cuts):
+def solveConnections(branches, cuts):
     """
-    Intersections of the two section cuts, refined to heteroclinic connections
+    Intersections of the two section cuts, refined to heteroclinic connections (package findConnections)
 
     Returns
     -------
     connections : list of dict
         Sorted by distance from the Moon at the section (closest first) and labeled "A", "B", ... Each has the
-        grid guess (phases, interpolated section point, and the mismatch of the two states actually propagated
-        from the guessed phases) and the refined solution (phases, section states, Newton residuals, mismatch,
-        times of flight, and minimum lunar altitude)
+        grid guess (phases, and the mismatch of the two states actually propagated from the guessed phases), the
+        refined solution (phases, section states, Newton residuals, mismatch), times of flight, the full trajectory,
+        and the minimum lunar altitude
     """
     bu, bs = branches["unstable"], branches["stable"]
-    cu, cs = cuts["unstable"], cuts["stable"]
-    hits = polylineIntersections(cu["states"][:, [1, 4]], cs["states"][:, [1, 4]])
-    connections = []
-    for hit in hits:
-        tau_u = cu["tau"][hit["i"]] + hit["s"] * bu.period / len(cu["tau"])
-        tau_s = cs["tau"][hit["j"]] + hit["t"] * bs.period / len(cs["tau"])
-        guess_u = bu.to_plane([tau_u], 0, SECTION_X, T_MAX)[0]
-        guess_s = bs.to_plane([tau_s], 0, SECTION_X, T_MAX)[0]
-        ref = refineConnection(bu, bs, tau_u, tau_s, 0, SECTION_X, coords=(1, 4), t_max=T_MAX)
-        conn = {
-            "hit": hit,
-            "guess_tau": (tau_u, tau_s),
-            "guess_mismatch": patchMismatch(guess_u, guess_s),
-            **ref,
-            "mismatch": patchMismatch(ref["state_a"], ref["state_b"]),
-            "tof_u": ref["state_a"][6] / DAY,  # L1 step-off -> section
-            "tof_s": -ref["state_b"][6] / DAY,  # section -> L2 step-on
-        }
+    connections = findConnections(bu, cuts["unstable"], bs, cuts["stable"], 0, SECTION_X, coords=(1, 4), t_max=T_MAX)
+    for conn in connections:
+        guess_u = bu.to_plane([conn["guess_tau"][0]], 0, SECTION_X, T_MAX)[0]
+        guess_s = bs.to_plane([conn["guess_tau"][1]], 0, SECTION_X, T_MAX)[0]
+        conn["guess_mismatch"] = patchMismatch(guess_u, guess_s)
+        conn["mismatch"] = patchMismatch(conn["state_a"], conn["state_b"])
+        conn["tof_u"] = conn["state_a"][6] / DAY  # L1 step-off -> section
+        conn["tof_s"] = -conn["state_b"][6] / DAY  # section -> L2 step-on
         conn["tof"] = conn["tof_u"] + conn["tof_s"]
-        conn["traj"] = connectionTrajectory(branches, conn)
+        conn["traj"] = connectionTrajectory(bu, bs, conn)
         r_moon = np.linalg.norm(conn["traj"][:, 0:3] - np.array([X_MOON, 0.0, 0.0]), axis=1) * LSTAR_KM
         conn["min_lunar_alt_km"] = r_moon.min() - R_MOON_KM
-        connections.append(conn)
     connections.sort(key=lambda c: abs(c["state_a"][1]))
     for label, conn in zip("ABCDEFGH", connections, strict=False):
         conn["label"] = label
     return connections
-
-
-def connectionTrajectory(branches, conn, n=1500):
-    """
-    Full connection from the L1 step-off to the L2 step-on, time measured from the L1 step-off
-
-    The unstable leg is integrated forward from its step-off to the section, and the stable leg backward from its
-    step-on to the section (then reversed), so each half is an independent propagation of its own manifold.
-
-    Returns
-    -------
-    traj : np.ndarray, shape (2 n + 1, 7)
-        States with time since the L1 step-off
-    """
-    bu, bs = branches["unstable"], branches["stable"]
-    leg_u = np.array(INTEGRATOR.integrate_dense(bu.step_off(conn["tau_a"]), conn["state_a"][6], n))
-    leg_s = np.array(INTEGRATOR.integrate_dense(bs.step_off(conn["tau_b"]), conn["state_b"][6], n))[::-1]
-    leg_s[:, 6] += conn["state_a"][6] - conn["state_b"][6]
-    return np.vstack([leg_u, leg_s[1:]])
-
-
-def mirror(traj):
-    """Mirror image under the CR3BP symmetry (x, y, z, vx, vy, vz, t) -> (x, -y, z, -vx, vy, -vz, -t)."""
-    traj = np.asarray(traj, dtype=float)
-    out = traj[::-1].copy()
-    out[:, [1, 3, 5]] *= -1.0
-    out[:, 6] = traj[-1, 6] - out[:, 6]  # reversed time, starting from 0
-    return out
-
-
-def distanceToOrbit(points, orbit_dense):
-    """
-    Phase-space distance from each state to a densely sampled closed orbit (non-dimensional, point-to-segment)
-
-    Position and velocity both count: a position-only distance drops to zero wherever the trajectory merely crosses
-    the orbit's path in the plane with a different velocity.
-    """
-    orb = orbit_dense[:-1, 0:6]
-    pts = np.asarray(points)[:, 0:6]
-    nxt = np.roll(orb, -1, axis=0)
-    _, idx = cKDTree(orb).query(pts)
-    best = np.full(len(pts), np.inf)
-    for k in (idx, (idx - 1) % len(orb)):  # the two segments that share the nearest vertex
-        a, b = orb[k], nxt[k]
-        ab = b - a
-        s = np.clip(np.einsum("ij,ij->i", pts - a, ab) / np.einsum("ij,ij->i", ab, ab), 0.0, 1.0)
-        best = np.minimum(best, np.linalg.norm(pts - (a + s[:, None] * ab), axis=1))
-    return best
 
 
 def verifyAsymptotics(conn, orbits, branches, extra_periods=2.5, n=6000):
@@ -248,8 +189,8 @@ def verifyAsymptotics(conn, orbits, branches, extra_periods=2.5, n=6000):
     -------
     verification : dict
         "backward" (to the L1 orbit) and "forward" (to the L2 orbit): time since the patch (days), phase-space
-        distance "dist" (non-dimensional, see distanceToOrbit), the e-folding rate ln(lambda) / T (1/day), the
-        step-off time, and the closest approach and its time
+        distance "dist" (non-dimensional, see utils.general.distanceToPolyline), the e-folding rate ln(lambda) / T
+        (1/day), the step-off time, and the closest approach and its time
     """
     patch = conn["state_a"].copy()
     patch[6] = 0.0
@@ -260,7 +201,7 @@ def verifyAsymptotics(conn, orbits, branches, extra_periods=2.5, n=6000):
     ):
         sign = -1.0 if key == "backward" else 1.0
         traj = np.array(INTEGRATOR.integrate_dense(patch, sign * duration, n))
-        dist = distanceToOrbit(traj, orbits[name]["dense"])
+        dist = distanceToPolyline(traj[:, 0:6], orbits[name]["dense"][:-1, 0:6])
         t_days = traj[:, 6] / DAY
         rate = abs(branch.exponent) * DAY  # e-folding rate per day
         t_step = -conn["tof_u"] if key == "backward" else conn["tof_s"]
@@ -288,12 +229,12 @@ def stepOffStudy(orbits, jacobi_level, steps_km):
     Returns
     -------
     study : list of dict
-        For each step-off distance: "step_km" and "connections" (see findConnections, without trajectories)
+        For each step-off distance: "step_km" and "connections" (see solveConnections)
     """
     study = []
     for step in steps_km:
         branches = interiorBranches(orbits, jacobi_level, step)
-        study.append({"step_km": step, "connections": findConnections(branches, sectionCuts(branches))})
+        study.append({"step_km": step, "connections": solveConnections(branches, sectionCuts(branches))})
     return study
 
 

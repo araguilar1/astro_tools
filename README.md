@@ -86,10 +86,11 @@ src/astro_tools/
   __init__.py               # __version__ (does not import submodules)
   astro.py                  # scipy-only core: CelestialObject, CR3BP ODEs, Lagrange points, Jacobi constant,
                             #   differential correctors (solveLyapunov, solveHalo), continuation methods
-  two_body.py               # numpy-only Keplerian tools: universal-variable propagation, v-infinity vectors,
-                            #   flyby turn angle, B-plane, sphere of influence, Hohmann transfer
+  two_body.py               # numpy-only Keplerian tools: universal-variable propagation, radius crossings,
+                            #   J2 circular speed, v-infinity vectors, flyby turn angle, B-plane, sphere of
+                            #   influence, Hohmann transfer
   frames.py                 # numpy-only CR3BP rotating <-> inertial, and CR3BP <-> ephemeris (instantaneous
-                            #   Earth-Moon frame) transformations
+                            #   Earth-Moon frame) transformations, CR3BP mirror symmetry
 
   models/                   # ASSET ODE models
     cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes)
@@ -98,27 +99,32 @@ src/astro_tools/
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
-    ephemeris.py            # Earth-centered DE440 N-body ODE (EphemerisNBody) with consistent indirect terms
+    ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms, built from SPICE;
+                            #   unit/epoch conversions and CR3BP <-> ephemeris trajectory mapping
 
   cr3bp_utils/              # ASSET building blocks and computations
-    stm.py                  # State Transition Matrix computation (serial & parallel)
+    stm.py                  # State Transition Matrix computation (serial & parallel), monodromy stability
     lyapunov.py             # Planar Lyapunov orbits: linear guess, corrector, continuation, Jacobi targeting
     manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch, plane crossings)
-    connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement
+    connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement,
+                            #   full connection trajectories
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
     solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization
-    constraints.py          # ASSET equality/inequality constraints (position matching, keep-out zones)
+    constraints.py          # ASSET equality/inequality constraints (position matching, keep-out zones) and
+                            #   model-agnostic boundary conditions (radius, apsis, flight path angle,
+                            #   distance to a moving body, inclination)
     objectives.py           # ASSET objective functions (delta-V minimization, low-thrust optimal)
     control_laws.py         # VNB-frame thrust direction control laws
     ftle.py                 # Finite-Time Lyapunov Exponent computation
 
   utils/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
+                            #   point-to-curve distance (distanceToPolyline),
                             #   osculating elements, JPL 3-Body API client (Jpl3BodyData)
     plotting.py             # Plotly trajectory/Poincare plotting, savers, and the shared figure style
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
-    asset.py                # ASSET optimal control solver wrappers (Jet parallel jobs)
-    spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states
+    asset.py                # High-accuracy DOPRI87 integrator for any ODE, Jet parallel job wrappers
+    spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states, body poles
 
   data/
     periodicLagrangeOrbits.csv  # Packaged periodic orbit table (read by astro.periodicOrbitDf)

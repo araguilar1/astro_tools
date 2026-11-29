@@ -3,7 +3,8 @@ ephemeris_stage.py
 
 Stages 3 and 4: Earth-centered J2000 ephemeris model (astro_tools EphemerisNBody: DE440 Earth, Moon, and Sun point
 masses with consistent direct and indirect terms, optionally Earth J2), seeded by the CR3BP solution mapped through the
-instantaneous Earth-Moon rotating frame.
+instantaneous Earth-Moon rotating frame (EphemerisNBody.from_cr3bp). The boundary conditions are the package's
+model-agnostic constraint builders (cr3bp_utils.constraints).
 
 The TLI epoch is fixed (TLI_EPOCH_UTC); perilune and entry epochs are free. Boundary conditions mirror the CR3BP stage:
 
@@ -22,8 +23,6 @@ inclination for a launch from Kennedy Space Center and minimizes TLI delta-V ove
 import asset_asrl as ast
 import asset_asrl.Astro.Constants as c
 import numpy as np
-import spiceypy as sp
-from asset_asrl.Astro.AstroFrames import NBodyFrame
 from mission import (
     DAY,
     FPA_ENTRY,
@@ -43,19 +42,28 @@ from mission import (
 
 from astro_tools import frames
 from astro_tools import two_body as tb
+from astro_tools.cr3bp_utils.constraints import (
+    apseCon,
+    bodyApseCon,
+    bodyRadiusCon,
+    flightPathAngleCon,
+    inclinationCon,
+    radiusCon,
+)
 from astro_tools.models.ephemeris import EphemerisNBody
-from astro_tools.utils.spice import getEphemerisState, jdToEt
+from astro_tools.utils.asset import highAccuracyIntegrator
+from astro_tools.utils.spice import bodyPole, getEphemerisState
 
-vf = ast.VectorFunctions
 oc = ast.OptimalControl
-Args = vf.Arguments
+Args = ast.VectorFunctions.Arguments
 
 J2_EARTH = c.J2Earth
 
 
 class EphemerisModel:
     """
-    Earth-centered J2000 N-body model (Earth plus perturbing bodies) over a window around the TLI epoch
+    Earth-centered J2000 EphemerisNBody (Earth plus perturbing bodies) over a window around the TLI epoch, plus the
+    mission's TLI epoch, its model time, and Earth's true pole at TLI
 
     Parameters
     ----------
@@ -73,50 +81,23 @@ class EphemerisModel:
         self.jd_tli = jd_tli
         self.bodies = tuple(bodies)
         self.j2 = j2
-        self.frame = NBodyFrame("EARTH", MU_EARTH, LD, jd_tli - days_before, jd_tli + days_after, 4000, "J2000")
-        self.frame.AddSpiceBodies(list(self.bodies), N=6000)
-        if j2:
-            self.frame.Add_P1_J2Effect()
-        self.ode = EphemerisNBody(self.frame, j2=j2)
-        self.moon_func = oc.InterpFunction_6(self.frame.GetSpiceBodyTable("MOON", 6000)).vf()
-        self.lstar, self.tstar, self.vstar = self.frame.lstar, self.frame.tstar, self.frame.vstar
-        self.t_tli = self.frame.JD_to_NDTime(jd_tli)
-        self.pole = np.array(sp.pxform("IAU_EARTH", "J2000", float(jdToEt(jd_tli))))[:, 2]
-
-    def jd(self, t_nd):
-        """TDB Julian date of a non-dimensional model time."""
-        return self.frame.NDTime_to_JD(t_nd)
-
-    def moonState(self, t_nd):
-        """Dimensional geocentric J2000 Moon state (m, m/s) at a non-dimensional model time."""
-        return getEphemerisState("MOON", self.jd(t_nd))
+        self.ode = EphemerisNBody.from_spice(
+            "EARTH", MU_EARTH, LD, jd_tli - days_before, jd_tli + days_after, bodies=self.bodies, j2=j2
+        )
+        self.moon_func = self.ode.body_state_function("MOON")
+        self.lstar, self.tstar, self.vstar = self.ode.lstar, self.ode.tstar, self.ode.vstar
+        self.t_tli = self.ode.nd_time(jd_tli)
+        self.pole = bodyPole("EARTH", jd_tli)
 
     def toSI(self, x):
         """Dimensional position (m), velocity (m/s), and seconds since TLI of a non-dimensional 7-vector."""
-        x = np.asarray(x)
-        return x[0:3] * self.lstar, x[3:6] * self.vstar, (x[6] - self.t_tli) * self.tstar
+        r, v, _ = self.ode.to_si(x)
+        return r, v, (x[6] - self.t_tli) * self.tstar
 
 
 def cr3bpToGuess(model, cr3bp_phases):
-    """
-    Map CR3BP phases (non-dimensional rotating, t = 0 at TLI) into the ephemeris model
-
-    Each point is placed with the actual Moon state at its epoch (pulsating instantaneous frame), so the geometry
-    relative to the Moon is preserved; the CR3BP time is mapped to physical time with the CR3BP time unit.
-    """
-    guess = []
-    for traj in cr3bp_phases:
-        pts = []
-        for x in traj:
-            t_si = x[6] * TSTAR_CR3BP
-            jd = model.jd_tli + t_si / DAY
-            xm = getEphemerisState("MOON", jd)
-            inertial = frames.cr3bpToEphemeris(x, MU_CR3BP, xm[0:3], xm[3:6])
-            pts.append(
-                np.r_[inertial[0:3] / model.lstar, inertial[3:6] / model.vstar, model.t_tli + t_si / model.tstar]
-            )
-        guess.append(pts)
-    return guess
+    """Map CR3BP phases (non-dimensional rotating, t = 0 at TLI) into the ephemeris model (one guess per phase)."""
+    return [list(model.ode.from_cr3bp(np.array(traj), MU_CR3BP, TSTAR_CR3BP, model.jd_tli)) for traj in cr3bp_phases]
 
 
 def solve(model, guess, inclination=None, minimize_dv=False, nsegs=150, verbose=True):
@@ -146,14 +127,6 @@ def solve(model, guess, inclination=None, minimize_dv=False, nsegs=150, verbose=
     ode, moon = model.ode, model.moon_func
     r_leo, r_p, r_ei = R_LEO / model.lstar, R_PERILUNE / model.lstar, R_ENTRY / model.lstar
 
-    X6 = Args(6)
-    radius = Args(3).norm()
-    apse = X6.head3().dot(X6.tail3())
-    fpa = X6.head3().dot(X6.tail3()) - np.sin(FPA_ENTRY) * X6.head3().norm() * X6.tail3().norm()
-    X7 = Args(7)
-    m = moon.eval(X7[6])
-    rel_r, rel_v = X7.head3() - m.head3(), X7.segment3(3) - m.tail3()
-
     phases = []
     for g in guess:
         ph = ode.phase("LGL7", g, nsegs)
@@ -164,17 +137,18 @@ def solve(model, guess, inclination=None, minimize_dv=False, nsegs=150, verbose=
     ph1, ph2 = phases
 
     ph1.addBoundaryValue("Front", [6], [model.t_tli])
-    ph1.addEqualCon("Front", radius - r_leo, [0, 1, 2])
-    ph1.addEqualCon("Front", apse, range(0, 6))
+    ph1.addEqualCon("Front", radiusCon(r_leo), [0, 1, 2])
+    ph1.addEqualCon("Front", apseCon(), range(0, 6))
     if inclination is not None:
-        h = vf.cross(X6.head3(), X6.tail3())
-        ph1.addEqualCon("Front", h.dot(model.pole) / h.norm() - np.cos(inclination), range(0, 6))
-    ph1.addEqualCon("Back", rel_r.norm() - r_p, range(0, 7))
-    ph1.addEqualCon("Back", rel_r.dot(rel_v), range(0, 7))
-    ph2.addEqualCon("Back", radius - r_ei, [0, 1, 2])
-    ph2.addEqualCon("Back", fpa, range(0, 6))
+        ph1.addEqualCon("Front", inclinationCon(model.pole, inclination), range(0, 6))
+    ph1.addEqualCon("Back", bodyRadiusCon(moon, r_p), range(0, 7))
+    ph1.addEqualCon("Back", bodyApseCon(moon), range(0, 7))
+    ph2.addEqualCon("Back", radiusCon(r_ei), [0, 1, 2])
+    ph2.addEqualCon("Back", flightPathAngleCon(FPA_ENTRY), range(0, 6))
     if minimize_dv:
-        # TLI delta-V = |v| - v_circ, with v_circ the local circular speed (J2-consistent when J2 is on)
+        # TLI delta-V = |v| - v_circ, with v_circ the local circular speed (J2-consistent when J2 is on; the ASSET form
+        # of two_body.circularVelocityJ2)
+        X6 = Args(6)
         v_circ = V_LEO / model.vstar
         if model.j2:
             sin_lat = X6.head3().dot(model.pole) / X6.head3().norm()
@@ -218,16 +192,13 @@ def summarize(model, traj1, traj2):
     r0, v0, _ = model.toSI(traj1[0])
     rp, vp, t_peri = model.toSI(traj1[-1])
     rei, vei, t_ei = model.toSI(traj2[-1])
-    xm = model.moonState(traj1[-1][6])
+    xm = model.ode.body_state("MOON", traj1[-1][6])
     rel = np.r_[rp - xm[0:3], vp - xm[3:6]]
     h0 = np.cross(r0, v0)
     h_ei = np.cross(rei, vei)
-    # Parking orbit speed at the TLI point. With J2 the circular orbit is not Keplerian: balance the local radial
-    # gravity, g_r = mu / r^2 [1 - 1.5 J2 (R/r)^2 (3 sin^2(lat) - 1)], so v_circ = sqrt(r g_r).
+    # Parking orbit speed at the TLI point (with J2 the circular orbit is not Keplerian)
     lat = np.arcsin(np.dot(r0, model.pole) / np.linalg.norm(r0))
-    v_circ = V_LEO
-    if model.j2:
-        v_circ = V_LEO * np.sqrt(1.0 - 1.5 * J2_EARTH * (R_EARTH / R_LEO) ** 2 * (3.0 * np.sin(lat) ** 2 - 1.0))
+    v_circ = tb.circularVelocityJ2(MU_EARTH, R_LEO, J2_EARTH, R_EARTH, np.sin(lat)) if model.j2 else V_LEO
     return {
         "model": model,
         "phase1": traj1,
@@ -238,8 +209,8 @@ def summarize(model, traj1, traj2):
         "tli_latitude": lat,
         "t_peri": t_peri,
         "t_ei": t_ei,
-        "jd_peri": model.jd(traj1[-1][6]),
-        "jd_ei": model.jd(traj2[-1][6]),
+        "jd_peri": model.ode.jd(traj1[-1][6]),
+        "jd_ei": model.ode.jd(traj2[-1][6]),
         "perilune_alt": np.linalg.norm(rel[0:3]) - R_MOON,
         "perilune_speed": np.linalg.norm(rel[3:6]),
         "v_inf": tb.vInfinityMagnitude(rel, MU_MOON),
@@ -255,9 +226,7 @@ def summarize(model, traj1, traj2):
 
 def verify(model, traj1, traj2):
     """Integrate from the perilune state backward to TLI and forward to entry and check the boundary conditions."""
-    integ = model.ode.integrator("DOPRI87", 1.0e-5)
-    integ.setAbsTol(1.0e-13)
-    integ.setRelTol(1.0e-13)
+    integ = highAccuracyIntegrator(model.ode, step=1.0e-5)
     x_peri = np.array(traj1[-1])
     x_tli = np.array(integ.integrate(x_peri, traj1[0][6]))
     x_ei = np.array(integ.integrate(x_peri, traj2[-1][6]))
@@ -291,9 +260,7 @@ def flyUncorrected(model, x0_nd, duration_s, n=40000):
     miss : dict
         "traj" (dense, model units, truncated at impact) plus the fields of mission.flightOutcome
     """
-    integ = model.ode.integrator("DOPRI87", 1.0e-5)
-    integ.setAbsTol(1.0e-13)
-    integ.setRelTol(1.0e-13)
+    integ = highAccuracyIntegrator(model.ode, step=1.0e-5)
     traj = np.array(integ.integrate_dense(np.asarray(x0_nd), x0_nd[6] + duration_s / model.tstar, n))
     moon = np.array([np.array(model.moon_func.compute(np.array([t])))[0:3] for t in traj[:, 6]])
     out = flightOutcome(
@@ -306,16 +273,6 @@ def flyUncorrected(model, x0_nd, duration_s, n=40000):
     return out
 
 
-def toRotating(model, traj):
-    """Express an ephemeris trajectory (model units) in the instantaneous Earth-Moon rotating frame (CR3BP units)."""
-    out = []
-    for x in traj:
-        r, v, _ = model.toSI(x)
-        xm = model.moonState(x[6])
-        out.append(frames.ephemerisToCr3bp(np.r_[r, v], MU_CR3BP, xm[0:3], xm[3:6]))
-    return np.array(out)
-
-
 def cr3bpTliToEphemeris(model, x_tli_rot):
     """
     Build the physically identical TLI state of a CR3BP solution in the ephemeris model
@@ -324,10 +281,9 @@ def cr3bpTliToEphemeris(model, x_tli_rot):
     and only rotates them into the instantaneous Earth-Moon axes at the TLI epoch. Flying this state uncorrected
     shows how the CR3BP design misses in the real system.
     """
-    s = np.asarray(x_tli_rot[0:3]) - np.array([-MU_CR3BP, 0.0, 0.0])
-    v_in = np.asarray(x_tli_rot[3:6]) + np.cross([0.0, 0.0, 1.0], s)
+    x_in = frames.cr3bpRotatingToInertial(np.asarray(x_tli_rot, dtype=float), 0.0, MU_CR3BP, center="P1")
     xm = getEphemerisState("MOON", model.jd_tli)
     C = frames.instantaneousRotatingFrame(xm[0:3], xm[3:6])[0]
-    r = C @ (s * LD)
-    v = C @ (v_in * LD / TSTAR_CR3BP)
+    r = C @ (x_in[0:3] * LD)
+    v = C @ (x_in[3:6] * LD / TSTAR_CR3BP)
     return np.r_[r / model.lstar, v / model.vstar, model.t_tli]

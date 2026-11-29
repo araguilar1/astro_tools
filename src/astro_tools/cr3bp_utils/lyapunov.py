@@ -8,41 +8,19 @@ The orbits are symmetric about the x-axis, so each is fixed by one perpendicular
 
 Functions
 ---------
-highAccuracyIntegrator : DOPRI87 integrator with tight tolerances for periodic orbit and manifold work
 lyapunovLinearGuess    : initial state and half-period from the linearized in-plane oscillation at a collinear point
 correctLyapunov        : single-shooting corrector (x0 held fixed) for a perpendicular x-axis crossing
 lyapunovFamily         : natural parameter continuation in x0, from a small orbit down to a Jacobi constant
 lyapunovAtJacobi       : the family member with a prescribed Jacobi constant
+
+The integrator default is utils.asset.highAccuracyIntegrator.
 """
 
 import numpy as np
 
 from ..astro import cr3bpOde, jacobi, lagrangePointEigendecomp
+from ..utils.asset import highAccuracyIntegrator
 from .events import xAxisCrossEvent
-
-
-def highAccuracyIntegrator(ode, tol=1.0e-13):
-    """
-    DOPRI87 integrator with tight tolerances
-
-    Parameters
-    ----------
-    ode : asset_asrl.OptimalControl.ODEBase
-        ASSET CR3BP ODE
-    tol : float
-        Absolute and relative tolerance (default 1e-13)
-
-    Returns
-    -------
-    integrator : ASSET integrator
-        Integrator with the event tolerance set below the step tolerance
-    """
-    integrator = ode.integrator("DOPRI87", 1.0e-4)
-    integrator.setAbsTol(tol)
-    integrator.setRelTol(tol)
-    integrator.EventTol = 1.0e-14
-    integrator.MaxEventIters = 50
-    return integrator
 
 
 def lyapunovLinearGuess(mu, x_lpoint, amplitude):

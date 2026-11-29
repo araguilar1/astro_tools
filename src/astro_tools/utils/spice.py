@@ -14,6 +14,7 @@ utcToJd           : convert a UTC calendar string to a TDB Julian date
 jdToEt            : convert a TDB Julian date to ephemeris time (seconds past J2000 TDB)
 jdToUtc           : convert a TDB Julian date to a UTC calendar string
 getEphemerisState : state of a target body relative to an observer at one or more TDB Julian dates (m, m/s)
+bodyPole          : unit vector of a body's true rotation pole (IAU_<BODY> frame z-axis) at a TDB Julian date
 """
 
 from pathlib import Path
@@ -185,3 +186,24 @@ def getEphemerisState(target, jd, observer="EARTH", frame="J2000"):
     if np.ndim(et) == 0:
         return np.array(sp.spkezr(target, float(et), frame, "NONE", observer)[0]) * 1000.0
     return np.array([sp.spkezr(target, float(e), frame, "NONE", observer)[0] for e in et]) * 1000.0
+
+
+def bodyPole(body, jd, frame="J2000"):
+    """
+    Return the unit vector along a body's true rotation pole (requires a PCK, e.g. pck00011.tpc)
+
+    Parameters
+    ----------
+    body : str
+        SPICE body name with an IAU body-fixed frame, e.g. "EARTH" (uses IAU_EARTH)
+    jd : float
+        TDB Julian date
+    frame : str
+        SPICE reference frame of the result (default "J2000")
+
+    Returns
+    -------
+    pole : np.ndarray, shape (3,)
+        z-axis of IAU_<body> expressed in frame, e.g. to measure orbit inclinations about the true equator
+    """
+    return np.array(sp.pxform(f"IAU_{body.upper()}", frame, float(jdToEt(jd))))[:, 2]

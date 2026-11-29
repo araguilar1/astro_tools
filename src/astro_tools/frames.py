@@ -5,7 +5,7 @@ Frame transformations between the CR3BP rotating frame and inertial frames. Pure
 
 CR3BP states are non-dimensional and barycentric, [x, y, z, vx, vy, vz], with P1 at [-mu, 0, 0] and P2 at [1-mu, 0, 0].
 
-Two transformations are provided:
+Two frame transformations are provided:
 
 1. Idealized (circular) CR3BP: the rotating frame turns at a constant unit rate about +z of a non-dimensional inertial
    frame, theta = theta0 + t.
@@ -23,6 +23,10 @@ cr3bpInertialToRotating    : idealized non-dimensional inertial states to the CR
 instantaneousRotatingFrame : rotation matrix, distance, distance rate, and rotation rate from a P2 state relative to P1
 cr3bpToEphemeris           : CR3BP rotating state to a dimensional P1-centered inertial state (ephemeris frame)
 ephemerisToCr3bp           : dimensional P1-centered inertial state to the CR3BP rotating frame (ephemeris frame)
+mirrorTrajectory           : mirror image of a trajectory under the CR3BP symmetry (x, -y, z, -vx, vy, -vz, -t)
+
+With times = 0 (and theta0 = 0), cr3bpRotatingToInertial returns each state's position relative to the chosen primary
+and its inertial velocity, both expressed in the rotating axes at that instant.
 """
 
 import numpy as np
@@ -30,9 +34,15 @@ import numpy as np
 Z_HAT = np.array([0.0, 0.0, 1.0])
 
 
-def _rotZ(theta):
+def _rotZ(vec, theta):
+    """Rotate each row of vec (n, 3) about +z by the matching angle theta (n,)."""
     c, s = np.cos(theta), np.sin(theta)
-    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    return np.column_stack([c * vec[:, 0] - s * vec[:, 1], s * vec[:, 0] + c * vec[:, 1], vec[:, 2]])
+
+
+def _zCross(vec):
+    """Row-wise z_hat x vec for vec (n, 3)."""
+    return np.column_stack([-vec[:, 1], vec[:, 0], np.zeros(len(vec))])
 
 
 def _center(mu, center):
@@ -67,13 +77,9 @@ def cr3bpRotatingToInertial(states, times, mu, center="P1", theta0=0.0):
     was_1d = np.asarray(states).ndim == 1
     states = np.atleast_2d(np.asarray(states, dtype=float))
     times = np.broadcast_to(np.asarray(times, dtype=float), (states.shape[0],))
-    rc = _center(mu, center)
-    out = np.empty((states.shape[0], 6))
-    for i, (x, t) in enumerate(zip(states, times, strict=True)):
-        R = _rotZ(theta0 + t)
-        s = x[0:3] - rc
-        out[i, 0:3] = R @ s
-        out[i, 3:6] = R @ (x[3:6] + np.cross(Z_HAT, s))
+    s = states[:, 0:3] - _center(mu, center)
+    theta = theta0 + times
+    out = np.column_stack([_rotZ(s, theta), _rotZ(states[:, 3:6] + _zCross(s), theta)])
     return out[0] if was_1d else out
 
 
@@ -102,13 +108,9 @@ def cr3bpInertialToRotating(states, times, mu, center="P1", theta0=0.0):
     was_1d = np.asarray(states).ndim == 1
     states = np.atleast_2d(np.asarray(states, dtype=float))
     times = np.broadcast_to(np.asarray(times, dtype=float), (states.shape[0],))
-    rc = _center(mu, center)
-    out = np.empty((states.shape[0], 6))
-    for i, (x, t) in enumerate(zip(states, times, strict=True)):
-        Rt = _rotZ(theta0 + t).T
-        s = Rt @ x[0:3]
-        out[i, 0:3] = s + rc
-        out[i, 3:6] = Rt @ x[3:6] - np.cross(Z_HAT, s)
+    theta = -(theta0 + times)
+    s = _rotZ(states[:, 0:3], theta)
+    out = np.column_stack([s + _center(mu, center), _rotZ(states[:, 3:6], theta) - _zCross(s)])
     return out[0] if was_1d else out
 
 
@@ -197,3 +199,28 @@ def ephemerisToCr3bp(state, mu, r_p2, v_p2):
     s = C.T @ state[0:3] / dist
     s_dot = (C.T @ state[3:6] - dist_dot * s) / (dist * theta_dot) - np.cross(Z_HAT, s)
     return np.concatenate([s + np.array([-mu, 0.0, 0.0]), s_dot])
+
+
+def mirrorTrajectory(traj):
+    """
+    Mirror image of a trajectory under the CR3BP symmetry (x, y, z, vx, vy, vz, t) -> (x, -y, z, -vx, vy, -vz, -t)
+
+    The mirror image of a solution flown backward in time is also a solution, e.g. an L1 -> L2 connection below the
+    x-axis maps to an L2 -> L1 connection above it.
+
+    Parameters
+    ----------
+    traj : array_like
+        Shape (n, 6) states, or (n, 7) ASSET states with time in the last column, in time order
+
+    Returns
+    -------
+    mirrored : np.ndarray
+        Mirrored states in time order. With a time column, time runs from the original trajectory's start time.
+    """
+    traj = np.asarray(traj, dtype=float)
+    out = traj[::-1].copy()
+    out[:, [1, 3, 5]] *= -1.0
+    if traj.shape[1] > 6:
+        out[:, 6] = traj[0, 6] + traj[-1, 6] - out[:, 6]
+    return out

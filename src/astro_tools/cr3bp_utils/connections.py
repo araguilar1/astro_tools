@@ -7,6 +7,12 @@ Functions
 ---------
 polylineIntersections : intersections of two (closed) polylines, e.g. manifold cuts on a 2-D Poincare section
 refineConnection      : Newton refinement of an intersection over the step-off phases of the two manifold branches
+findConnections       : all intersections of two manifold cuts, each Newton-refined (polylineIntersections +
+                        refineConnection)
+connectionTrajectory  : full connection from the step-off of one branch to the step-on of the other
+
+The typical sequence is ManifoldBranch.section_cut for both branches, findConnections, then connectionTrajectory for
+each refined connection. frames.mirrorTrajectory gives the symmetric connection in the opposite direction.
 """
 
 import numpy as np
@@ -118,3 +124,77 @@ def refineConnection(
         "residuals": residuals,
         "converged": residuals[-1] < tol,
     }
+
+
+def _cutPhase(taus, i, s, period):
+    """Step-off phase a fraction s along cut segment i (the segment after the last point closes the curve)."""
+    nxt = taus[i + 1] if i + 1 < len(taus) else taus[0] + period
+    return taus[i] + s * (nxt - taus[i])
+
+
+def findConnections(branch_a, cut_a, branch_b, cut_b, index, value, coords=(1, 4), t_max=10.0, **refine_kwargs):
+    """
+    All intersections of two closed manifold cuts on a section, each Newton-refined to a connection
+
+    Parameters
+    ----------
+    branch_a, branch_b : astro_tools.cr3bp_utils.manifolds.ManifoldBranch
+        The two branches (usually an unstable branch and a stable branch on a common Jacobi constant)
+    cut_a, cut_b : dict
+        Section cuts of each branch, "tau" (step-off phases in increasing order over one period) and "states"
+        (section states, NaN rows skipped), as returned by ManifoldBranch.section_cut. Points can be filtered (set
+        to NaN) before the call, e.g. crossings inside a primary.
+    index : int
+        Position index of the section plane
+    value : float
+        Section plane location
+    coords : tuple of int
+        Two state indices that define the section's 2-D map, e.g. (1, 4) for (y, vy) on x = const
+    t_max : float
+        Propagation time limit to the section
+    **refine_kwargs
+        Passed to refineConnection (tol, max_iter, h)
+
+    Returns
+    -------
+    connections : list of dict
+        One per intersection: the refineConnection result plus "hit" (see polylineIntersections) and "guess_tau"
+        (the step-off phases interpolated from the grid)
+    """
+    coords = list(coords)
+    hits = polylineIntersections(cut_a["states"][:, coords], cut_b["states"][:, coords])
+    connections = []
+    for hit in hits:
+        tau_a = _cutPhase(cut_a["tau"], hit["i"], hit["s"], branch_a.period)
+        tau_b = _cutPhase(cut_b["tau"], hit["j"], hit["t"], branch_b.period)
+        ref = refineConnection(branch_a, branch_b, tau_a, tau_b, index, value, coords, t_max, **refine_kwargs)
+        connections.append({"hit": hit, "guess_tau": (tau_a, tau_b), **ref})
+    return connections
+
+
+def connectionTrajectory(branch_a, branch_b, conn, n=1500):
+    """
+    Full connection from the step-off of branch_a to the step-on of branch_b, time measured from the step-off
+
+    Branch a is integrated forward from its step-off to the section and branch b backward from its step-on to the
+    section (then reversed), so each half is an independent propagation of its own manifold.
+
+    Parameters
+    ----------
+    branch_a, branch_b : astro_tools.cr3bp_utils.manifolds.ManifoldBranch
+        Unstable branch (departure) and stable branch (arrival)
+    conn : dict
+        Refined connection with "tau_a", "tau_b", "state_a", and "state_b" (see refineConnection)
+    n : int
+        Output intervals per half
+
+    Returns
+    -------
+    traj : np.ndarray, shape (2 n + 1, 7)
+        States with time since the step-off of branch_a
+    """
+    leg_a = np.array(branch_a.integrator.integrate_dense(branch_a.step_off(conn["tau_a"]), conn["state_a"][6], n))
+    leg_b = np.array(branch_b.integrator.integrate_dense(branch_b.step_off(conn["tau_b"]), conn["state_b"][6], n))
+    leg_b = leg_b[::-1]
+    leg_b[:, 6] += conn["state_a"][6] - conn["state_b"][6]
+    return np.vstack([leg_a, leg_b[1:]])

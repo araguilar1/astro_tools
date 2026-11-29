@@ -70,10 +70,9 @@ def evaluate(v0, lam1):
     # Outbound conic at SOI arrival (ascending branch)
     p = h**2 / MU_EARTH
     e = np.sqrt(1.0 + 2.0 * energy * h**2 / MU_EARTH**2)
-    cos_nu1 = (p / r1 - 1.0) / e
-    if abs(cos_nu1) > 1.0:
+    nu1 = tb.trueAnomalyAtRadius(r1, e, p)
+    if np.isnan(nu1):
         return None
-    nu1 = np.arccos(cos_nu1)
     vr, vt = np.sqrt(MU_EARTH / p) * e * np.sin(nu1), np.sqrt(MU_EARTH / p) * (1.0 + e * np.cos(nu1))
     rhat, that = np.array([np.cos(nu1), np.sin(nu1), 0.0]), np.array([-np.sin(nu1), np.cos(nu1), 0.0])
     x1 = np.concatenate([r1 * rhat, vr * rhat + vt * that])
@@ -140,24 +139,7 @@ def residuals(z, prograde_return=True):
 def finishReturnLeg(sol):
     """Add the return-leg time of flight and entry-interface state to a converged solution."""
     x2 = sol["x2"]
-    e_vec = tb.eccentricityVector(x2, MU_EARTH)
-    e = np.linalg.norm(e_vec)
-    p = sol["h_ret"] ** 2 / MU_EARTH
-    nu_ei = -np.arccos((p / R_ENTRY - 1.0) / e)  # descending branch
-    # Time since perigee at the entry interface (same orbit, negative because before perigee)
-    if e < 1.0:
-        a = p / (1.0 - e**2)
-        E = 2.0 * np.arctan(np.sqrt((1.0 - e) / (1.0 + e)) * np.tan(nu_ei / 2.0))
-        t_ei = (E - e * np.sin(E)) / np.sqrt(MU_EARTH / a**3)
-        period = tb.orbitalPeriod(x2, MU_EARTH)
-    else:
-        a = p / (e**2 - 1.0)
-        F = 2.0 * np.arctanh(np.sqrt((e - 1.0) / (e + 1.0)) * np.tan(nu_ei / 2.0))
-        t_ei = (e * np.sinh(F) - F) / np.sqrt(MU_EARTH / a**3)
-        period = np.inf
-    dt = t_ei - tb.timeSincePeriapsis(x2, MU_EARTH)
-    if dt < 0.0:
-        dt += period
+    dt = tb.timeToRadius(x2, R_ENTRY, MU_EARTH, outbound=False)  # descending crossing of the entry interface
     x_ei = tb.keplerPropagate(x2, dt, MU_EARTH)
     sol["t_ei"] = sol["t2"] + dt
     sol["x_ei"] = x_ei

@@ -13,7 +13,8 @@ and time at perilune. Boundary conditions (non-dimensional, barycentric rotating
   velocity relative to Earth, v + z_hat x (r - r_E).
 
 Unknowns (x, y, vx, vy at TLI and the two phase durations) match the six constraints, so the planar solution is
-isolated. TLI delta-V is |v_inertial| - V_LEO at the front.
+isolated. TLI delta-V is |v_inertial| - V_LEO at the front. The boundary conditions are the package's model-agnostic
+constraint builders (cr3bp_utils.constraints).
 """
 
 import asset_asrl as ast
@@ -35,44 +36,27 @@ from mission import (
 
 from astro_tools import frames
 from astro_tools import two_body as tb
+from astro_tools.cr3bp_utils.constraints import apseCon, flightPathAngleCon, radiusCon
 from astro_tools.models.cr3bp import CR3BP
-
-vf = ast.VectorFunctions
-Args = vf.Arguments
+from astro_tools.utils.asset import highAccuracyIntegrator
 
 R_E = np.array([-MU_CR3BP, 0.0, 0.0])
 R_M = np.array([1.0 - MU_CR3BP, 0.0, 0.0])
 
 
-def inertialVelocity(s, v):
-    """Inertial velocity relative to Earth from a rotating-frame offset s = r - r_E and rotating velocity v (ASSET)."""
-    return v + vf.stack([-1.0 * s[1], s[0], 0.0 * s[0]])
+def inertialSI(states_nd, center="P1"):
+    """
+    Position (m) and inertial velocity (m/s) relative to a primary ("P1" Earth, "P2" Moon) of rotating states
 
-
-def radiusCon(center, radius):
-    """|r - center| - radius, input [x, y, z]."""
-    return (Args(3) - center).norm() - radius
-
-
-def apseCon(center):
-    """(r - center) . v, input [x, y, z, vx, vy, vz]. Zero at periapsis/apoapsis relative to center."""
-    X = Args(6)
-    return (X.head3() - center).dot(X.tail3())
-
-
-def entryFpaCon(fpa):
-    """(s . v_in) - sin(fpa) |s| |v_in| with s = r - r_E and v_in the inertial velocity, input [x..vz]."""
-    X = Args(6)
-    s = X.head3() - R_E
-    v_in = inertialVelocity(s, X.tail3())
-    return s.dot(v_in) - np.sin(fpa) * s.norm() * v_in.norm()
+    Both are expressed in the rotating axes at the instant of each state (frames.cr3bpRotatingToInertial at t = 0).
+    """
+    x = frames.cr3bpRotatingToInertial(np.asarray(states_nd, dtype=float), 0.0, MU_CR3BP, center=center)
+    return x[..., 0:3] * LD, x[..., 3:6] * VSTAR_CR3BP
 
 
 def tliDeltaV(state_nd):
     """TLI delta-V (m/s) of a non-dimensional rotating state at the TLI point (tangential burn from LEO)."""
-    s = state_nd[0:3] - R_E
-    v_in = state_nd[3:6] + np.cross([0.0, 0.0, 1.0], s)
-    return np.linalg.norm(v_in) * VSTAR_CR3BP - V_LEO
+    return np.linalg.norm(inertialSI(state_nd)[1]) - V_LEO
 
 
 def patchedConicToRotating(legs, theta_m0):
@@ -134,12 +118,12 @@ def solve(pc_sol, pc_legs, nsegs=150, verbose=True):
     ph1, ph2 = phases
 
     ph1.addBoundaryValue("Front", [2, 5, 6], [0.0, 0.0, 0.0])
-    ph1.addEqualCon("Front", radiusCon(R_E, R_LEO / LD), [0, 1, 2])
+    ph1.addEqualCon("Front", radiusCon(R_LEO / LD, R_E), [0, 1, 2])
     ph1.addEqualCon("Front", apseCon(R_E), range(0, 6))
-    ph1.addEqualCon("Back", radiusCon(R_M, R_PERILUNE / LD), [0, 1, 2])
+    ph1.addEqualCon("Back", radiusCon(R_PERILUNE / LD, R_M), [0, 1, 2])
     ph1.addEqualCon("Back", apseCon(R_M), range(0, 6))
-    ph2.addEqualCon("Back", radiusCon(R_E, R_ENTRY / LD), [0, 1, 2])
-    ph2.addEqualCon("Back", entryFpaCon(FPA_ENTRY), range(0, 6))
+    ph2.addEqualCon("Back", radiusCon(R_ENTRY / LD, R_E), [0, 1, 2])
+    ph2.addEqualCon("Back", flightPathAngleCon(FPA_ENTRY, R_E, rotating=True), range(0, 6))
 
     ocp = ast.OptimalControl.OptimalControlProblem()
     ocp.addPhase(ph1)
@@ -181,13 +165,6 @@ def solve(pc_sol, pc_legs, nsegs=150, verbose=True):
     return result
 
 
-def earthRelativeInertial(state_nd):
-    """Earth-relative inertial position (m) and velocity (m/s) of a non-dimensional rotating state."""
-    s = np.asarray(state_nd[0:3]) - R_E
-    v_in = np.asarray(state_nd[3:6]) + np.cross([0.0, 0.0, 1.0], s)
-    return s * LD, v_in * VSTAR_CR3BP
-
-
 def verify(ode, traj1, traj2):
     """
     Independently verify a converged solution by integrating from the perilune state
@@ -201,20 +178,17 @@ def verify(ode, traj1, traj2):
     errors : dict
         Altitude and flight path angle errors at TLI and entry interface
     """
-    integ = ode.integrator("DOPRI87", 1.0e-5)
-    integ.setAbsTol(1.0e-13)
-    integ.setRelTol(1.0e-13)
+    integ = highAccuracyIntegrator(ode, step=1.0e-5)
     x_peri = np.array(traj1[-1])
     x_tli = np.array(integ.integrate(x_peri, traj1[0][6]))
     x_ei = np.array(integ.integrate(x_peri, traj2[-1][6]))
-    r_tli, v_tli = earthRelativeInertial(x_tli)
-    r_ei, v_ei = earthRelativeInertial(x_ei)
-    fpa = lambda r, v: np.degrees(np.arcsin(np.dot(r, v) / (np.linalg.norm(r) * np.linalg.norm(v))))  # noqa: E731
+    r_tli, v_tli = inertialSI(x_tli)
+    r_ei, v_ei = inertialSI(x_ei)
     return {
         "tli_alt_err": np.linalg.norm(r_tli) - R_LEO,
-        "tli_fpa_deg": fpa(r_tli, v_tli),
+        "tli_fpa_deg": np.degrees(tb.flightPathAngle(np.r_[r_tli, v_tli])),
         "ei_alt_err": np.linalg.norm(r_ei) - R_ENTRY,
-        "ei_fpa_err_deg": fpa(r_ei, v_ei) - np.degrees(FPA_ENTRY),
+        "ei_fpa_err_deg": np.degrees(tb.flightPathAngle(np.r_[r_ei, v_ei])) - np.degrees(FPA_ENTRY),
         "x_tli_integrated": x_tli,
     }
 
@@ -228,23 +202,18 @@ def flyUncorrected(ode, x0_nd, duration_s, n=40000):
     miss : dict
         "traj" (dense, non-dimensional, truncated at impact) plus the fields of mission.flightOutcome
     """
-    integ = ode.integrator("DOPRI87", 1.0e-5)
-    integ.setAbsTol(1.0e-13)
-    integ.setRelTol(1.0e-13)
+    integ = highAccuracyIntegrator(ode, step=1.0e-5)
     traj = np.array(integ.integrate_dense(np.asarray(x0_nd), x0_nd[6] + duration_s / TSTAR_CR3BP, n))
-    s = traj[:, 0:3] - R_E
-    v_in = traj[:, 3:6] + np.column_stack([-s[:, 1], s[:, 0], np.zeros(len(s))])
-    out = flightOutcome(traj[:, 6] * TSTAR_CR3BP, s * LD, v_in * VSTAR_CR3BP, (traj[:, 0:3] - R_M) * LD)
+    r_earth, v_earth = inertialSI(traj)
+    out = flightOutcome(traj[:, 6] * TSTAR_CR3BP, r_earth, v_earth, (traj[:, 0:3] - R_M) * LD)
     out["traj"] = traj[: out["n"]]
     return out
 
 
 def summarize(traj1, traj2):
     """Flyby and entry quantities of a CR3BP solution in SI units (Moon-relative quantities use inertial velocity)."""
-    xp = np.array(traj1[-1])
-    s_m = xp[0:3] - R_M
-    rel = np.r_[s_m * LD, (xp[3:6] + np.cross([0.0, 0.0, 1.0], s_m)) * VSTAR_CR3BP]
-    r_ei, v_ei = earthRelativeInertial(np.array(traj2[-1]))
+    rel = np.concatenate(inertialSI(traj1[-1], center="P2"))
+    r_ei, v_ei = inertialSI(traj2[-1])
     return {
         "perilune_alt": np.linalg.norm(rel[0:3]) - R_MOON,
         "perilune_speed": np.linalg.norm(rel[3:6]),

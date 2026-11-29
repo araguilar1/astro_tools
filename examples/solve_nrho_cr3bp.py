@@ -1,5 +1,5 @@
 """
-Solve_NRHOs.py
+solve_nrho_cr3bp.py
 
 Solve and save the 9:2 and 4:1 L2 Southern NRHOs
 

@@ -22,8 +22,8 @@ import numpy as np
 from asset_asrl.VectorFunctions import Arguments as Args
 
 from ..astro import jacobi
+from ..utils.asset import highAccuracyIntegrator
 from ..utils.general import M_TO_KM
-from .lyapunov import highAccuracyIntegrator
 from .stm import computeStableUnstableEigenvectors, computeStmParallel
 
 
@@ -351,7 +351,7 @@ def propagateToPlane(integrator, states, t_max, index, value, stop_events=(), nt
     Parameters
     ----------
     integrator : ASSET integrator
-        Integrator of the ODE (see lyapunov.highAccuracyIntegrator)
+        Integrator of the ODE (see utils.asset.highAccuracyIntegrator)
     states : list of np.ndarray, shape (7,)
         Initial states (time in the last element)
     t_max : float
@@ -434,7 +434,7 @@ class ManifoldBranch:
         jacobi_level : float, optional
             Put every step-off state exactly on this Jacobi constant (normally the orbit's own)
         integrator : ASSET integrator, optional
-            Default lyapunov.highAccuracyIntegrator(ode)
+            Default utils.asset.highAccuracyIntegrator(ode)
         """
         self.ode = ode
         self.mu = ode.mu
@@ -538,3 +538,23 @@ class ManifoldBranch:
         states = [self.step_off(t) for t in np.atleast_1d(taus)]
         out = propagateToPlane(self.integrator, states, self.direction() * t_max, index, value, stop_events, nthreads)
         return np.array([np.full(7, np.nan) if c is None else c for c in out])
+
+    def section_cut(self, n, index, value, t_max, stop_events=(), nthreads=8):
+        """
+        First cut of the branch with the plane state[index] = value, from n evenly spaced orbit phases
+
+        Parameters
+        ----------
+        n : int
+            Number of step-off phases in [0, period)
+        index, value, t_max, stop_events, nthreads
+            See to_plane
+
+        Returns
+        -------
+        cut : dict
+            "tau" (step-off phases, shape (n,)) and "states" (crossing states, shape (n, 7), NaN rows where the
+            plane was not reached first). This is the input format of connections.findConnections.
+        """
+        taus = np.linspace(0.0, self.period, n, endpoint=False)
+        return {"tau": taus, "states": self.to_plane(taus, index, value, t_max, stop_events, nthreads)}

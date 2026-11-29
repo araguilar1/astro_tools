@@ -11,6 +11,7 @@ findClosestPoint3d           : Use KDTree to find closest points in configuratio
 findClosestConnection6d      : Use KDTree to find closest connection in configuration space (6D)
 findClosestPointBySort       : Use List sort to find closest point from a set of target states (3D)
 findClosestConnectionBySort  : Use List sort to find closest connection in configuration space (3D)
+distanceToPolyline           : Distance from each point to a densely sampled curve (point-to-segment, any dimension)
 computeOsculatingElements    : Compute Osculating Orbital Elements from CR3BP State Vector
 queryJpl3BodyApi             : Query the JPL 3Body API to get 3-Body Initial Conditions
 
@@ -524,3 +525,39 @@ if __name__ == "__main__":
         fig.add_trace(go.Scatter3d(x=x, y=y, z=z, mode="markers", marker=dict(size=5), showlegend=False))
 
         fig.show()
+
+
+def distanceToPolyline(points, polyline, closed=True):
+    """
+    Distance from each point to a densely sampled curve, in any number of dimensions (point-to-segment)
+
+    A KDTree finds the nearest vertex, then the distance is measured to the two segments that share it. Use the full
+    state (e.g. 6-D phase space) to measure how closely a trajectory shadows a periodic orbit: a position-only distance
+    drops to zero wherever the trajectory merely crosses the orbit's path with a different velocity.
+
+    Parameters
+    ----------
+    points : array_like, shape (n, d)
+        Query points
+    polyline : array_like, shape (m, d)
+        Curve vertices in order. For a closed orbit, drop a repeated end point (e.g. dense[:-1]).
+    closed : bool
+        Join the last vertex to the first
+
+    Returns
+    -------
+    dist : np.ndarray, shape (n,)
+        Euclidean distance from each point to the curve
+    """
+    poly = np.asarray(polyline, dtype=float)
+    pts = np.atleast_2d(np.asarray(points, dtype=float))
+    nxt = np.roll(poly, -1, axis=0)
+    n_seg = len(poly) if closed else len(poly) - 1
+    _, idx = KDTree(poly).query(pts)
+    best = np.full(len(pts), np.inf)
+    for k in (idx, idx - 1):  # the two segments that share the nearest vertex
+        k = k % len(poly) if closed else np.clip(k, 0, n_seg - 1)
+        a, ab = poly[k], nxt[k] - poly[k]
+        s = np.clip(np.einsum("ij,ij->i", pts - a, ab) / np.einsum("ij,ij->i", ab, ab), 0.0, 1.0)
+        best = np.minimum(best, np.linalg.norm(pts - (a + s[:, None] * ab), axis=1))
+    return best

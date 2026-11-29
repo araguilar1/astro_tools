@@ -6,13 +6,15 @@ Functions that take an ASSET ode object and return ASSET building blocks or run 
 Modules
 -------
 events               : integrator events (axis crossings, apses, P1/P2 distance)
-constraints          : position and distance constraints
+constraints          : position and distance constraints, and model-agnostic boundary conditions (radius, apsis,
+                       flight path angle, distance to a moving body, inclination)
 objectives           : delta-v, mass, power, and momentum objectives
 control_laws         : low-thrust control laws
-stm                  : state transition matrix computation and analysis
+stm                  : state transition matrix computation and analysis (monodromy stability)
 lyapunov             : planar Lyapunov orbits (linear guess, corrector, family continuation, energy targeting)
 manifolds            : stable/unstable manifolds of periodic orbits, ManifoldBranch, accurate plane crossings
-connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section
+connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section, and the
+                       full connection trajectories
 ftle                 : finite-time Lyapunov exponents
 solve_periodic_orbit : periodic orbit solver (solvePeriodic)
 """

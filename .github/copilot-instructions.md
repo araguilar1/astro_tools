@@ -16,8 +16,10 @@ src/astro_tools/
   __init__.py               # __version__ only (must not import submodules)
   astro.py                  # scipy-only core: CelestialObject class, CR3BP ODEs, Lagrange points, Jacobi constant,
                             # differential correctors (solveLyapunov, solveHalo), continuation methods
-  two_body.py               # numpy-only Keplerian tools (keplerPropagate, vInfinityVectors, bPlane, flyby geometry)
-  frames.py                 # numpy-only CR3BP rotating <-> inertial and CR3BP <-> ephemeris frame transformations
+  two_body.py               # numpy-only Keplerian tools (keplerPropagate, timeToRadius, circularVelocityJ2,
+                            # vInfinityVectors, bPlane, flyby geometry)
+  frames.py                 # numpy-only CR3BP rotating <-> inertial and CR3BP <-> ephemeris frame transformations,
+                            # mirrorTrajectory
   models/                   # ASSET ODE models
     cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes)
     bcr4bp.py               # Bicircular Restricted 4-Body Problem (Sun perturbation)
@@ -25,25 +27,30 @@ src/astro_tools/
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
-    ephemeris.py            # Earth-centered DE440 N-body ODE (EphemerisNBody) with consistent indirect terms
+    ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms; from_spice,
+                            # unit/epoch conversions, body states, CR3BP <-> ephemeris trajectory mapping
   cr3bp_utils/              # ASSET building blocks and computations
-    stm.py                  # State Transition Matrix computation (serial & parallel)
+    stm.py                  # State Transition Matrix computation (serial & parallel), monodromyStability
     lyapunov.py             # Planar Lyapunov orbits: linear guess, corrector, continuation, Jacobi targeting
     manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch, plane crossings)
-    connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement
+    connections.py          # Heteroclinic connections: cut intersections + Newton refinement (findConnections),
+                            # connectionTrajectory
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
     solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization
-    constraints.py          # ASSET equality/inequality constraints (position matching, keep-out zones)
+    constraints.py          # ASSET constraints (position matching, keep-out zones, and model-agnostic radius,
+                            # apsis, flight path angle, moving-body, and inclination boundary conditions)
     objectives.py           # ASSET objective functions (delta-V minimization, low-thrust optimal)
     control_laws.py         # VNB-frame thrust direction control laws
     ftle.py                 # Finite-Time Lyapunov Exponent computation
   utils/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
+                            # distanceToPolyline,
                             # osculating elements, JPL 3-Body API client (Jpl3BodyData)
     plotting.py             # Plotly trajectory/Poincare plotting, savers, and the shared figure style
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
-    asset.py                # ASSET optimal control solver wrappers (Jet parallel jobs)
-    spice.py                # SPICE kernel download/loading (never on import), TDB Julian dates, ephemeris states
+    asset.py                # highAccuracyIntegrator (DOPRI87, any ODE), Jet parallel job wrappers
+    spice.py                # SPICE kernel download/loading (never on import), TDB Julian dates, ephemeris states,
+                            # bodyPole
   data/
     periodicLagrangeOrbits.csv  # Package data, read via importlib.resources
 
@@ -86,7 +93,9 @@ python examples/lunar_free_return/run.py   # downloads ~33 MB of NAIF kernels on
 python examples/heteroclinic_lyapunov/run.py
 ```
 
-ASSET pitfalls: `asset_asrl.Astro.propagate_cartesian` is wrong for hyperbolas and highly eccentric ellipses, so use `two_body.keplerPropagate` instead. ASSET's `NBody` model leaves fictitious accelerations from bodies it does not include, so use `models.ephemeris.EphemerisNBody` instead. ASSET integrator event states are interpolated: positions are accurate but velocities are not (Jacobi constant errors up to ~1e-6), so re-integrate to the event time (`cr3bp_utils.manifolds.propagateToPlane` does this).
+Examples are built on the package: an example keeps only its mission-specific design (constants, problem assembly, studies, figures), and anything reusable goes into the package and is imported. Check the package before writing a helper in an example.
+
+ASSET pitfalls: `asset_asrl.Astro.propagate_cartesian` is wrong for hyperbolas and highly eccentric ellipses, so use `two_body.keplerPropagate` instead. ASSET's `NBody` model leaves fictitious accelerations from bodies it does not include, so use `models.ephemeris.EphemerisNBody` instead. ASSET integrator event states are interpolated: positions are accurate but velocities are not (Jacobi constant errors up to ~1e-6), so re-integrate to the event time (`cr3bp_utils.manifolds.propagateToPlane` does this). With Earth J2, measure departure delta-V from `two_body.circularVelocityJ2`, not the Keplerian circular speed.
 
 Import with absolute package paths (e.g., `from astro_tools.models.cr3bp import CR3BP`). Inside the package, relative imports are fine (e.g., `cr3bp_utils/manifolds.py` uses `from ..utils.general import M_TO_KM`). Do not modify `sys.path` in examples. Read package data with `importlib.resources.files("astro_tools")`.
 

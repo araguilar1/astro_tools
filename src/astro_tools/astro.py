@@ -504,7 +504,19 @@ def periodicOrbitDf():
 
 
 def plotZvc(
-    mu, C, fill=0, fig=None, row=None, col=None, x_range=(-1.5, 1.5), y_max=1.5, npoints=1000, color=None, name=None
+    mu,
+    C,
+    fill=0,
+    fig=None,
+    row=None,
+    col=None,
+    x_range=(-1.5, 1.5),
+    y_max=1.5,
+    npoints=1000,
+    color=None,
+    name=None,
+    origin=0.0,
+    scale=1.0,
 ):
     """
     Plot the zero-velocity curves (planar, z = 0) for a given mass ratio and Jacobi constant with Plotly
@@ -535,6 +547,10 @@ def plotZvc(
         Draw the forbidden region in this single color (no contour lines) instead of the default colorscale
     name : str, optional
         Legend name (default "ZVC C = {C}")
+    origin : float
+        Plot x relative to this point (non-dimensional), e.g. 1 - mu for P2-centered axes
+    scale : float
+        Multiply the plotted coordinates by this factor, e.g. lstar for dimensional axes
 
     Returns
     -------
@@ -563,8 +579,8 @@ def plotZvc(
     for ys, zz, show in ((y, ZZ, True), (-y[::-1], ZZ[::-1, :], False)):
         fig.add_trace(
             go.Contour(
-                x=x,
-                y=ys,
+                x=(x - origin) * scale,
+                y=ys * scale,
                 z=zz,
                 showscale=False,
                 name=name,

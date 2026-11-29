@@ -22,6 +22,9 @@ equalAxes    : equal data scales on a subplot
 styleFigure  : white surface, recessive grid and axes, unframed legend
 drawBody     : filled circle at true scale plus a direct label
 labelPoint   : marker plus a direct label
+lineTrace    : trajectory line with position (and optional time) hover
+lagrangePointMarker : x marker plus a direct label for a Lagrange point
+withAlpha    : hex color with transparency
 circlePoints : points on a circle
 arrow        : arrow annotation in data coordinates
 """
@@ -667,3 +670,98 @@ def arrow(fig: go.Figure, row: int, col: int, tail, head, text: str = "", color=
             yshift=10,
             font={"size": 11, "color": color},
         )
+
+
+def lineTrace(
+    fig: go.Figure,
+    row: int,
+    col: int,
+    x,
+    y,
+    name: str,
+    color: str,
+    t=None,
+    width: float = 2.0,
+    dash: str = "solid",
+    showlegend: bool = True,
+    group: str = None,
+    units: str = "",
+    xy_digits: int = 2,
+    t_units: str = "",
+    t_digits: int = 2,
+) -> None:
+    """
+    Add a trajectory line whose hover shows its position and, when t is given, its time
+
+    Parameters
+    ----------
+    fig : go.Figure
+        Figure (made with make_subplots when row and col are used)
+    row, col : int
+        Subplot location
+    x, y : array_like
+        Plotted coordinates
+    name : str
+        Legend name (also shown in the hover)
+    color : str
+        Line color
+    t : array_like, optional
+        Time of each point, in display units, for the hover
+    width, dash : float, str
+        Line width and dash style
+    showlegend : bool
+        Show a legend entry
+    group : str, optional
+        Legend group (default the name), so repeated traces toggle together
+    units : str
+        Position units shown after the coordinates, e.g. "[10³ km]"
+    xy_digits : int
+        Decimal places of the coordinates
+    t_units : str
+        Time units shown after the time, e.g. "d since TLI"
+    t_digits : int
+        Decimal places of the time
+    """
+    hover = f"x = %{{x:.{xy_digits}f}}<br>y = %{{y:.{xy_digits}f}}" + (f" {units}" if units else "")
+    if t is not None:
+        hover += f"<br>t = %{{customdata:.{t_digits}f}}" + (f" {t_units}" if t_units else "")
+    fig.add_trace(
+        go.Scatter(
+            x=x,
+            y=y,
+            customdata=None if t is None else np.asarray(t),
+            mode="lines",
+            name=name,
+            legendgroup=group or name,
+            showlegend=showlegend,
+            line={"color": color, "width": width, "dash": dash},
+            hovertemplate=hover + "<extra>%{fullData.name}</extra>",
+        ),
+        row=row,
+        col=col,
+    )
+
+
+def lagrangePointMarker(fig: go.Figure, row: int, col: int, xy, name: str, position: str = "bottom center") -> None:
+    """Mark a Lagrange point (or any reference point) with a muted x and a direct label."""
+    fig.add_trace(
+        go.Scatter(
+            x=[xy[0]],
+            y=[xy[1]],
+            mode="markers+text",
+            text=[name],
+            textposition=position,
+            textfont={"size": 11, "color": TEXT},
+            marker={"symbol": "x-thin", "size": 9, "color": MUTED, "line": {"width": 2, "color": MUTED}},
+            showlegend=False,
+            hovertemplate=f"{name}<extra></extra>",
+        ),
+        row=row,
+        col=col,
+    )
+
+
+def withAlpha(hex_color: str, alpha: float) -> str:
+    """Return an "rgba(...)" string of a "#rrggbb" color with transparency alpha."""
+    h = hex_color.lstrip("#")
+    return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
