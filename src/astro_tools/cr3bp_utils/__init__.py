@@ -10,7 +10,9 @@ constraints          : position and distance constraints
 objectives           : delta-v, mass, power, and momentum objectives
 control_laws         : low-thrust control laws
 stm                  : state transition matrix computation and analysis
-manifolds            : stable/unstable manifolds of periodic orbits
+lyapunov             : planar Lyapunov orbits (linear guess, corrector, family continuation, energy targeting)
+manifolds            : stable/unstable manifolds of periodic orbits, ManifoldBranch, accurate plane crossings
+connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section
 ftle                 : finite-time Lyapunov exponents
 solve_periodic_orbit : periodic orbit solver (solvePeriodic)
 """

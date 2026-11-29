@@ -18,13 +18,19 @@ ruff check .            # lint
 ruff check . --fix      # lint with autofix
 ruff format .           # format
 python examples/Solve_NRHOs_CR3BP.py   # works from any CWD; writes to examples/data/Orbits/
+python examples/lunar_free_return/run.py   # ~40 s; downloads NAIF kernels on first run; writes examples/output/lunar_free_return/
+python examples/heteroclinic_lyapunov/run.py   # writes examples/output/heteroclinic_lyapunov/
 ```
 
-The example validates the solved NRHOs by printing the computed Jacobi constant and period next to published values. Use it as the end-to-end smoke test for `models/cr3bp.py` and `solvePeriodic`.
+The NRHO example validates the solved NRHOs by printing the computed Jacobi constant and period next to published values. Use it as the end-to-end smoke test for `models/cr3bp.py` and `solvePeriodic`.
+
+The lunar free return example (`examples/lunar_free_return/`: `mission.py` constants, one module per fidelity level, `plots.py`, `run.py` driver) exercises `two_body`, `frames`, `models/ephemeris.py`, and `utils/spice.py`. It prints a verification table (each solution integrated outward from perilune). Altitude and flight path angle errors should be at the mm and 1e-8 deg level. The modules import each other as top-level names (`import mission`), which works because Python puts the script's directory on `sys.path`.
+
+The heteroclinic example (`examples/heteroclinic_lyapunov/`: `system.py` constants and design choices, `design.py` steps, `plots.py`, `run.py` driver) exercises `cr3bp_utils/lyapunov.py`, `ManifoldBranch`, and `cr3bp_utils/connections.py`. At C = 3.14 it should find two L1 -> L2 connections (A and B) with refined patch mismatches near 1e-6 km and 1e-7 m/s, total times of flight near 25.5-25.7 d, and a step-off study whose patch point moves by only centimeters between 50 km and 1 km.
 
 ## Packaging
 
-- All code lives in `src/astro_tools/`. Subpackages: `models/` (ASSET ODEs), `cr3bp_utils/` (ASSET building blocks), `utils/` (`general`, `plotting`, `pickle_io`, `asset`), and `data/` (package data).
+- All code lives in `src/astro_tools/`. Top-level modules: `astro`, `two_body`, `frames`. Subpackages: `models/` (ASSET ODEs), `cr3bp_utils/` (ASSET building blocks), `utils/` (`general`, `plotting`, `pickle_io`, `asset`, `spice`), and `data/` (package data).
 - `pyproject.toml` uses setuptools with `packages.find` under `src/`, so new subpackages are picked up automatically if they have an `__init__.py`. Non-Python files must be listed in `[tool.setuptools.package-data]`. Read package data with `importlib.resources.files("astro_tools")`, not paths relative to the repo.
 - The version is single-sourced from `astro_tools.__version__` (`dynamic = ["version"]`).
 - prettytable (`examples` extra) and ruff (`dev` extra) are optional dependencies.
@@ -36,9 +42,18 @@ The example validates the solved NRHOs by printing the computed Jacobi constant 
 There are two parallel stacks:
 
 1. **`astro_tools.astro` (scipy only, no ASSET).** It defines `CelestialObject` (body data), `characteristicQuantities(P1, P2)` (returns a dict with `mu`, `lstar`, `tstar`, ...), the scipy-format ODEs `cr3bpOde` and `cr3bpOdeStm` (6-state, and 42-state with the flattened STM), `jacobi`, `lagrangePoints`, dim/non-dim conversion, and the differential correctors and continuation routines (`solveLyapunov`, `solveHalo`, `*Continuation`). The correctors integrate with `solve_ivp` and stop on an x-axis crossing event.
-2. **ASSET stack (`models/` + `cr3bp_utils/`).** Each file in `models/` defines a Frame class (holds `mu`, `lstar`, `tstar`, `vstar`, computes `P1`/`P2`/`L1`–`L5`) and an ODE class that inherits from `ODEBase` and the Frame. Its `__init__` builds a VectorFunction from `oc.ODEArguments(n_states, n_controls)` and passes it to `ODEBase.__init__`. `cr3bp_utils/` holds functions that take an ASSET `ode` object and return ASSET building blocks (events, constraints, objectives, control laws) or run computations (`solvePeriodic` via phase optimization, `computeStm`/`computeStmParallel`, manifolds and FTLE built on the STM helpers).
+2. **ASSET stack (`models/` + `cr3bp_utils/`).** Each file in `models/` defines a Frame class (holds `mu`, `lstar`, `tstar`, `vstar`, computes `P1`/`P2`/`L1`–`L5`) and an ODE class that inherits from `ODEBase` and the Frame. Its `__init__` builds a VectorFunction from `oc.ODEArguments(n_states, n_controls)` and passes it to `ODEBase.__init__`. `cr3bp_utils/` holds functions that take an ASSET `ode` object and return ASSET building blocks (events, constraints, objectives, control laws) or run computations (`solvePeriodic` via phase optimization, `computeStm`/`computeStmParallel`, manifolds and FTLE built on the STM helpers). `lyapunov.py` solves planar Lyapunov orbits (event-based single shooting, family continuation, `lyapunovAtJacobi`). `manifolds.py` also has `ManifoldBranch` (one manifold branch parameterized by orbit phase; the eigenvector is mapped with the STM so the branch side stays consistent) and `propagateToPlane` (accurate parallel plane crossings). `connections.py` intersects manifold cuts (`polylineIntersections`) and Newton-refines them (`refineConnection`).
 
-`utils/general.py` imports ASSET (constants, `cartesian_to_classic_true`) and holds unit constants (`EARTH_MOON_CR3BP_*`, `M_TO_KM`), KDTree proximity search, and the JPL three-body periodic orbit API client (`queryJpl3BodyApi`, `Jpl3BodyData`). `utils/plotting.py` is Plotly-based. `utils/pickle_io.py` is pickle I/O. `utils/asset.py` wraps ASSET Jet jobs.
+`two_body.py` (numpy only) holds Keplerian tools: universal-variable `keplerPropagate`, elements, `vInfinityVectors`, flyby turn angle, `bPlane`, `sphereOfInfluence`, and `hohmannTransfer`. `frames.py` (numpy only) transforms CR3BP rotating states to the idealized inertial frame, and to and from a dimensional ephemeris frame through the instantaneous, pulsating Earth-Moon frame (`cr3bpToEphemeris`, `ephemerisToCr3bp`). `models/ephemeris.py` (`EphemerisNBody`) is a central-body-centered N-body ODE built on ASSET's `NBodyFrame` tables.
+
+`utils/general.py` imports ASSET (constants, `cartesian_to_classic_true`) and holds unit constants (`EARTH_MOON_CR3BP_*`, `M_TO_KM`), KDTree proximity search, and the JPL three-body periodic orbit API client (`queryJpl3BodyApi`, `Jpl3BodyData`). `utils/plotting.py` holds the shared Plotly helpers. `utils/pickle_io.py` is pickle I/O. `utils/asset.py` wraps ASSET Jet jobs. `utils/spice.py` downloads and loads NAIF kernels (never on import) and converts epochs. Epochs are TDB Julian dates, consistent with ASSET's `NBodyFrame`.
+
+### ASSET pitfalls (verified)
+
+- `asset_asrl.Astro.propagate_cartesian` (0.5.1 and 0.5.2) is wrong for hyperbolas and intermittently wrong for highly eccentric ellipses such as translunar transfers. Use `two_body.keplerPropagate`.
+- ASSET's `AstroModels.NBody` adds the central body's full ephemeris acceleration as the indirect term. Any body without a matching direct term then acts as a fictitious uniform acceleration: Earth + Moon alone diverges, and Earth + Moon + Sun is off by ~6-14 km over 3-6 days. Use `models.ephemeris.EphemerisNBody`, which pairs each direct term with its own indirect term.
+- With Earth J2 on, a "circular" parking orbit is not Keplerian. Measure departure delta-V from the local J2 circular speed, not `sqrt(mu / r)`.
+- ASSET integrator event states (`integrate_dense(..., events)`) are interpolated. Positions are accurate to ~1e-12, but velocities are not (Jacobi constant errors up to ~1e-6). Re-integrate to the event time before using the state; `cr3bp_utils.manifolds.propagateToPlane` does this.
 
 ### State conventions
 
@@ -53,3 +68,4 @@ There are two parallel stacks:
 - ASSET aliases at the top of a module: `import asset_asrl as ast`, then `vf = ast.VectorFunctions`, `oc = ast.OptimalControl`, `Args = vf.Arguments`. Some modules import the submodules directly instead.
 - Each module starts with a docstring listing its classes and functions, and each subpackage `__init__.py` lists its modules. Update those lists when adding or removing something. Function docstrings use the NumPy style.
 - Module and package names are lowercase `snake_case` (`models/cr3bp_st.py`). Class names keep their existing casing (`CR3BP_ST`).
+- All plotting is done in Plotly (`plotly.graph_objects`, `plotly.subplots.make_subplots`), in the package and the examples. Never use matplotlib, which is not a dependency. Plot functions return a `go.Figure` or draw into one passed in. Save with `utils.plotting.savePlotlyFig`, or `saveHtmlAndPng` (HTML always, plus PNG when the optional `kaleido` package is installed). Reuse helpers from `utils/plotting.py`: the examples share its figure style (`PALETTE`, `styleFigure`, `drawBody`, `labelPoint`, `equalAxes`, ...). Keep one categorical color per entity across a set of figures.

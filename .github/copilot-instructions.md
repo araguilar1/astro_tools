@@ -16,6 +16,8 @@ src/astro_tools/
   __init__.py               # __version__ only (must not import submodules)
   astro.py                  # scipy-only core: CelestialObject class, CR3BP ODEs, Lagrange points, Jacobi constant,
                             # differential correctors (solveLyapunov, solveHalo), continuation methods
+  two_body.py               # numpy-only Keplerian tools (keplerPropagate, vInfinityVectors, bPlane, flyby geometry)
+  frames.py                 # numpy-only CR3BP rotating <-> inertial and CR3BP <-> ephemeris frame transformations
   models/                   # ASSET ODE models
     cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes)
     bcr4bp.py               # Bicircular Restricted 4-Body Problem (Sun perturbation)
@@ -23,9 +25,12 @@ src/astro_tools/
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
+    ephemeris.py            # Earth-centered DE440 N-body ODE (EphemerisNBody) with consistent indirect terms
   cr3bp_utils/              # ASSET building blocks and computations
     stm.py                  # State Transition Matrix computation (serial & parallel)
-    manifolds.py            # Stable/unstable manifold computation along periodic orbits
+    lyapunov.py             # Planar Lyapunov orbits: linear guess, corrector, continuation, Jacobi targeting
+    manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch, plane crossings)
+    connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
     solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization
     constraints.py          # ASSET equality/inequality constraints (position matching, keep-out zones)
@@ -35,24 +40,28 @@ src/astro_tools/
   utils/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
                             # osculating elements, JPL 3-Body API client (Jpl3BodyData)
-    plotting.py             # Plotly-based 3D trajectory/Poincare plotting
+    plotting.py             # Plotly trajectory/Poincare plotting, savers, and the shared figure style
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # ASSET optimal control solver wrappers (Jet parallel jobs)
+    spice.py                # SPICE kernel download/loading (never on import), TDB Julian dates, ephemeris states
   data/
     periodicLagrangeOrbits.csv  # Package data, read via importlib.resources
 
 examples/
   Solve_NRHOs_CR3BP.py      # NRHO solver example
-  data/Orbits/              # Pickle output from the example
+  lunar_free_return/        # Free return: patched conics -> CR3BP -> DE440 ephemeris (run.py driver)
+  heteroclinic_lyapunov/    # L1 -> L2 Lyapunov heteroclinic connection, Earth-Moon CR3BP (run.py driver)
+  data/Orbits/              # Pickle output from the NRHO example
+  data/kernels/             # SPICE kernels downloaded on demand (gitignored)
 ```
 
 ## Dependencies
 
-Python: numpy, scipy, pandas, matplotlib, plotly, requests, asset_asrl. The example scripts also use prettytable.
+Python: numpy, scipy, pandas, plotly, requests, spiceypy, asset_asrl. The example scripts also use prettytable.
 
 `pyproject.toml` uses setuptools with `packages.find` under `src/`, so new subpackages with an `__init__.py` are picked up automatically. Non-Python files must be listed in `[tool.setuptools.package-data]`. The version is single-sourced from `astro_tools.__version__`. prettytable is in the `examples` extra and ruff is in the `dev` extra.
 
-The `asset_asrl` package is required by everything in `models/` and `cr3bp_utils/`, by `utils/asset.py`, and by `utils/general.py`. The core `astro_tools.astro` does NOT depend on ASSET (uses scipy directly).
+The `asset_asrl` package is required by everything in `models/` and `cr3bp_utils/`, by `utils/asset.py`, and by `utils/general.py`. The core `astro_tools.astro` (scipy) and `two_body`, `frames` (numpy) do NOT depend on ASSET.
 
 ## Running code
 
@@ -73,7 +82,11 @@ Examples import the installed package, so they run from any directory. The NRHO 
 
 ```bash
 python examples/Solve_NRHOs_CR3BP.py
+python examples/lunar_free_return/run.py   # downloads ~33 MB of NAIF kernels on the first run
+python examples/heteroclinic_lyapunov/run.py
 ```
+
+ASSET pitfalls: `asset_asrl.Astro.propagate_cartesian` is wrong for hyperbolas and highly eccentric ellipses, so use `two_body.keplerPropagate` instead. ASSET's `NBody` model leaves fictitious accelerations from bodies it does not include, so use `models.ephemeris.EphemerisNBody` instead. ASSET integrator event states are interpolated: positions are accurate but velocities are not (Jacobi constant errors up to ~1e-6), so re-integrate to the event time (`cr3bp_utils.manifolds.propagateToPlane` does this).
 
 Import with absolute package paths (e.g., `from astro_tools.models.cr3bp import CR3BP`). Inside the package, relative imports are fine (e.g., `cr3bp_utils/manifolds.py` uses `from ..utils.general import M_TO_KM`). Do not modify `sys.path` in examples. Read package data with `importlib.resources.files("astro_tools")`.
 
@@ -84,6 +97,7 @@ Import with absolute package paths (e.g., `from astro_tools.models.cr3bp import 
 - Standalone functions: `camelCase` (characteristicQuantities, lagrangePoints, solveHalo)
 - Module-level constants: `UPPER_SNAKE_CASE` (EARTH_MOON_CR3BP_MU, M_TO_KM)
 - Modules and packages: lowercase `snake_case` (models/cr3bp_st.py); class names keep their existing casing (CR3BP_ST)
+- Plotting: all plotting uses Plotly (`plotly.graph_objects`, `plotly.subplots.make_subplots`); never matplotlib. Save figures with `utils.plotting.savePlotlyFig` (HTML; PNG/SVG need the optional `kaleido` package)
 - ASSET alias convention at top of files: `vf = ast.VectorFunctions`, `oc = ast.OptimalControl`, `Args = vf.Arguments`
 
 ## Key domain concepts

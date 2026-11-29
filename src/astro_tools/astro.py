@@ -17,9 +17,9 @@ Functions have the following naming convention:
 
 from importlib.resources import files
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 from scipy.constants import G
 from scipy.integrate import solve_ivp
 from scipy.optimize import newton
@@ -503,31 +503,80 @@ def periodicOrbitDf():
     return df
 
 
-def plotZvc(mu, C, fill=0):
-    """Plot the ZVC surface for a given mu and Jacobi constant. NOTE: uses matplotlib by default"""
-    ax = plt.gca()
+def plotZvc(
+    mu, C, fill=0, fig=None, row=None, col=None, x_range=(-1.5, 1.5), y_max=1.5, npoints=1000, color=None, name=None
+):
+    """
+    Plot the zero-velocity curves (planar, z = 0) for a given mass ratio and Jacobi constant with Plotly
 
-    npoints = 1000
-    x = np.linspace(-1.5, 1.5, npoints)
-    y = np.linspace(0.0, 1.5, npoints)
-    ZZ = np.empty((npoints, npoints))
-    ZZ[:] = np.nan
-    zzPos = np.zeros((npoints, npoints))
-    eps = 0.1
-    for i in range(npoints):
-        for j in range(npoints):
-            ndx = np.array([x[i], y[j], 0.0])
-            temp = jacobi(ndx, mu)
-            if (temp <= C) and (temp > (C * (1 - eps))):
-                ZZ[j, i] = temp
-                zzPos[j, i] = 1
+    Contours the band of Jacobi values in (C (1 - 0.1), C] (the forbidden region next to the curves) on an
+    npoints x npoints grid over x in x_range and y in [0, y_max], mirrored about the x-axis.
 
-    if fill == 1:
-        ax.contourf(x, y, ZZ)
-        ax.contourf(x, -y, ZZ)
-    else:
-        ax.contour(x, y, ZZ)
-        ax.contour(x, -y, ZZ)
+    Parameters
+    ----------
+    mu : float
+        CR3BP mass ratio
+    C : float
+        Jacobi constant
+    fill : int
+        1 for filled contours, 0 for contour lines
+    fig : go.Figure, optional
+        Figure to draw into (a new figure with equal axis scales is created if None)
+    row, col : int, optional
+        Subplot location when fig was made with plotly.subplots.make_subplots
+    x_range : tuple of float
+        Grid x limits (non-dimensional, default (-1.5, 1.5))
+    y_max : float
+        Grid y limit (non-dimensional, default 1.5); the grid spans [-y_max, y_max]
+    npoints : int
+        Grid points per axis (default 1000). Static image export of two 1000 x 1000 contours can time out in
+        kaleido; a zoomed range with a few hundred points is usually enough
+    color : str, optional
+        Draw the forbidden region in this single color (no contour lines) instead of the default colorscale
+    name : str, optional
+        Legend name (default "ZVC C = {C}")
+
+    Returns
+    -------
+    fig : go.Figure
+        The figure with the two contour traces added
+    """
+    x = np.linspace(x_range[0], x_range[1], npoints)
+    y = np.linspace(0.0, y_max, npoints)
+    X, Y = np.meshgrid(x, y)
+    ZZ = 2.0 * uStar(np.array([X, Y, np.zeros_like(X)]), mu)  # Jacobi constant at zero velocity
+    ZZ[(ZZ > C) | (ZZ <= C * (1 - 0.1))] = np.nan
+
+    if fig is None:
+        fig = go.Figure()
+        fig.update_layout(template="plotly_white", xaxis_title="x [nd]", yaxis_title="y [nd]")
+        fig.update_yaxes(scaleanchor="x", scaleratio=1)
+    style = {"contours": {"coloring": "fill" if fill == 1 else "lines"}}
+    if color is not None:
+        style = {
+            "contours": {"coloring": "fill" if fill == 1 else "lines", "showlines": fill != 1},
+            "colorscale": [[0.0, color], [1.0, color]],
+            "line": {"width": 0 if fill == 1 else 1, "color": color},
+        }
+    name = name or f"ZVC C = {C}"
+    # upper half-plane as computed, lower half-plane mirrored (rows reversed so y stays increasing)
+    for ys, zz, show in ((y, ZZ, True), (-y[::-1], ZZ[::-1, :], False)):
+        fig.add_trace(
+            go.Contour(
+                x=x,
+                y=ys,
+                z=zz,
+                showscale=False,
+                name=name,
+                showlegend=show,
+                legendgroup=f"zvc{C}",
+                hoverinfo="skip",
+                **style,
+            ),
+            row=row,
+            col=col,
+        )
+    return fig
 
 
 def twoBodyOde(dx, t, mu):

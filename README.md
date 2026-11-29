@@ -86,6 +86,10 @@ src/astro_tools/
   __init__.py               # __version__ (does not import submodules)
   astro.py                  # scipy-only core: CelestialObject, CR3BP ODEs, Lagrange points, Jacobi constant,
                             #   differential correctors (solveLyapunov, solveHalo), continuation methods
+  two_body.py               # numpy-only Keplerian tools: universal-variable propagation, v-infinity vectors,
+                            #   flyby turn angle, B-plane, sphere of influence, Hohmann transfer
+  frames.py                 # numpy-only CR3BP rotating <-> inertial, and CR3BP <-> ephemeris (instantaneous
+                            #   Earth-Moon frame) transformations
 
   models/                   # ASSET ODE models
     cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes)
@@ -94,10 +98,13 @@ src/astro_tools/
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
+    ephemeris.py            # Earth-centered DE440 N-body ODE (EphemerisNBody) with consistent indirect terms
 
   cr3bp_utils/              # ASSET building blocks and computations
     stm.py                  # State Transition Matrix computation (serial & parallel)
-    manifolds.py            # Stable/unstable manifold computation along periodic orbits
+    lyapunov.py             # Planar Lyapunov orbits: linear guess, corrector, continuation, Jacobi targeting
+    manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch, plane crossings)
+    connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
     solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization
     constraints.py          # ASSET equality/inequality constraints (position matching, keep-out zones)
@@ -108,16 +115,21 @@ src/astro_tools/
   utils/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
                             #   osculating elements, JPL 3-Body API client (Jpl3BodyData)
-    plotting.py             # Plotly-based 3D trajectory/Poincare plotting
+    plotting.py             # Plotly trajectory/Poincare plotting, savers, and the shared figure style
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # ASSET optimal control solver wrappers (Jet parallel jobs)
+    spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states
 
   data/
     periodicLagrangeOrbits.csv  # Packaged periodic orbit table (read by astro.periodicOrbitDf)
 
 examples/
   Solve_NRHOs_CR3BP.py      # NRHO solver example
-  data/Orbits/              # Pickle output from the example
+  lunar_free_return/        # Lunar free return: patched conics -> CR3BP -> DE440 ephemeris (run.py)
+  heteroclinic_lyapunov/    # L1 -> L2 Lyapunov heteroclinic connection in the Earth-Moon CR3BP (run.py)
+  data/Orbits/              # Pickle output from the NRHO example
+  data/kernels/             # SPICE kernels, downloaded on first use (gitignored)
+  output/                   # Example figures (gitignored)
 ```
 
 Import paths mirror this layout, for example `from astro_tools.cr3bp_utils.stm import computeStm` or
@@ -141,7 +153,7 @@ Drop `-e` for a regular (non-editable) install. Once installed, `import astro_to
 
 pip installs these automatically from `pyproject.toml`:
 
-- **Core scientific computing:** numpy, scipy, pandas, matplotlib, plotly, requests
+- **Core scientific computing:** numpy, scipy, pandas, plotly, requests, spiceypy (SPICE ephemerides)
 - **Optimal control (required for `models/`, `cr3bp_utils/`, `utils/general.py`, `utils/asset.py`):** asset_asrl
 - **Optional extras:** `examples` (prettytable), `dev` (ruff)
 
@@ -466,11 +478,58 @@ This library includes working example scripts that demonstrate key capabilities:
 4. Validates results against published Jacobi constant and period values
 5. Saves converged trajectories to pickle files
 
+### Lunar Free Return: From Patched Conics to Ephemeris
+
+`examples/lunar_free_return/run.py` designs an Apollo-style circumlunar free return the way a trajectory designer
+would, each fidelity level seeding the next. It departs a 185 km circular parking orbit with one impulsive tangential
+TLI burn, flies behind the Moon at 250 km altitude, and returns to the entry interface (121.92 km) at a -6.5 deg flight
+path angle with no further maneuvers.
+
+1. **Patched conics** (`patched_conic.py`): planar Earth two-body + lunar sphere of influence, solved over the SOI
+   arrival angle and TLI speed. It targets the prograde, near-symmetric figure-8 (the retrograde-return root also
+   satisfies the entry angle but costs more).
+2. **CR3BP** (`cr3bp_stage.py`): two-phase ASSET collocation (TLI to perilune, perilune to entry) with adaptive mesh.
+3. **Ephemeris** (`ephemeris_stage.py`): DE440 Earth-centered J2000 model (`models.ephemeris.EphemerisNBody`), seeded by
+   mapping the CR3BP solution through the instantaneous Earth-Moon frame, adding one effect at a time: Earth + Moon,
+   + Sun, + Earth J2.
+4. **Operational design**: + 28.5 deg parking orbit inclination (due-east launch from KSC), minimizing TLI delta-V.
+
+Every converged solution is verified by integrating outward from perilune. The script also flies each lower-fidelity
+TLI state uncorrected in the next model to show why the corrections are needed. It writes four figures and a
+`summary.md` comparison table to `examples/output/lunar_free_return/` (interactive Plotly HTML, plus PNG if
+`kaleido` is installed), and downloads ~33 MB of NAIF kernels
+(`naif0012.tls`, `de440s.bsp`, `pck00011.tpc`) to `examples/data/kernels/` on the first run.
+
+### Heteroclinic Connection Between L1 and L2 Lyapunov Orbits
+
+`examples/heteroclinic_lyapunov/run.py` builds a zero-delta-V heteroclinic connection in the Earth-Moon CR3BP: a
+trajectory that leaves an L1 planar Lyapunov orbit along its unstable manifold and arrives at an L2 Lyapunov orbit of
+the same energy along its stable manifold, passing below the Moon.
+
+1. **Lyapunov orbits** (`cr3bp_utils.lyapunov`): both families are continued from the linearized solution, and the
+   members at C = 3.14 are found by secant iteration (both necks of the lunar region are open below C(L2) = 3.172).
+2. **Manifolds** (`cr3bp_utils.manifolds.ManifoldBranch`): 50 km step-offs along the monodromy eigenvectors, mapped
+   around each orbit with the STM and rescaled onto the energy surface, propagated to the section x = 1 - mu, y < 0.
+3. **Poincare section**: on a common energy, a planar state on the section is fixed by (y, vy), so the intersections
+   of the two closed manifold cuts are connections. Among the energies sampled (3.17 to 3.12), the first cuts start
+   to intersect between C = 3.16 and 3.15.
+4. **Refinement** (`cr3bp_utils.connections`): Newton iteration on the two step-off phases takes the patch from the
+   grid-interpolated guess (~0.2 km, ~3 cm/s mismatch) to ~1e-6 km and ~1e-7 m/s. The mirror image under the CR3BP
+   symmetry is the L2 -> L1 return, closing a heteroclinic cycle.
+5. **Verification**: the patch state, integrated both ways, approaches each orbit at its monodromy e-folding rate,
+   and a step-off study (50 km to 1 km) shows the patch point is independent of the step-off distance while the time
+   of flight grows like ln(1/d) at the predicted rate.
+
+It runs in well under a minute (plus PNG export time) and writes six figures and a `summary.md` to
+`examples/output/heteroclinic_lyapunov/`.
+
 ### Running Examples
 
 ```bash
 pip install -e ".[examples]"
 python examples/Solve_NRHOs_CR3BP.py
+python examples/lunar_free_return/run.py
+python examples/heteroclinic_lyapunov/run.py
 ```
 
 Examples import the installed `astro_tools` package, so they can be run from any directory. The NRHO example writes

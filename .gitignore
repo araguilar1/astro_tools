@@ -21,3 +21,10 @@ build/
 dist/
 *.egg-info/
 .ruff_cache/
+
+# SPICE kernels (downloaded on demand by examples)
+examples/data/kernels/
+
+# Lunar free return example output
+examples/output/lunar_free_return/
+examples/output/heteroclinic_lyapunov/

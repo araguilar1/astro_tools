@@ -12,7 +12,22 @@ addTrajToPlot               : add trajectory data to plot
 plotLowThrustControlHistory : plot low-thrust control history
 plotPoincareMap             : plot a basic 2-D Poincare Map
 savePlotlyFig               : save a plotly figure
+saveHtmlAndPng              : save a figure as HTML, plus PNG when kaleido is installed
+
+Shared figure style (used by the examples)
+------------------------------------------
+PALETTE, TEXT, MUTED, GRID, BODY, EARTH, FONT : categorical palette, ink and surface colors, font
+axisIds      : axis reference names of a subplot
+equalAxes    : equal data scales on a subplot
+styleFigure  : white surface, recessive grid and axes, unframed legend
+drawBody     : filled circle at true scale plus a direct label
+labelPoint   : marker plus a direct label
+circlePoints : points on a circle
+arrow        : arrow annotation in data coordinates
 """
+
+import importlib.util
+from pathlib import Path
 
 import numpy as np
 import plotly.express as px
@@ -462,7 +477,7 @@ def plotPoincareMap(
     return fig
 
 
-def savePlotlyFig(fig: go.Figure, path, fmt) -> None:
+def savePlotlyFig(fig: go.Figure, path, fmt, scale: float = 1.0) -> None:
     """
     Save a plotly fig
 
@@ -473,12 +488,182 @@ def savePlotlyFig(fig: go.Figure, path, fmt) -> None:
     path : str or Path
         output path
     fmt : str
-        output format, e.g., 'png' or 'svg'
+        output format: 'html' (interactive, plotly.js from CDN), or a static image format such as 'png' or 'svg'
+        (static formats need the optional kaleido package)
+    scale : float
+        resolution multiplier for static image formats (e.g. 2 for sharper PNGs)
     """
 
     if fmt == "html":
         fig.write_html(path, include_plotlyjs="cdn", auto_open=False)
     else:
-        fig.write_image(path, fmt, engine="kaleido")
+        # kaleido is plotly's default image engine; the engine argument was removed in plotly 7
+        fig.write_image(path, format=fmt, scale=scale)
 
     return
+
+
+def saveHtmlAndPng(fig: go.Figure, path, scale: float = 2.0) -> list:
+    """
+    Write a figure as interactive HTML (always) and PNG (when the optional kaleido exporter is installed)
+
+    Parameters
+    ----------
+    fig : go.Figure
+        Figure to save
+    path : pathlib.Path
+        Output path without extension
+    scale : float
+        PNG resolution multiplier
+
+    Returns
+    -------
+    written : list of pathlib.Path
+        Files written
+    """
+    path = Path(path)
+    written = [path.with_suffix(".html")]
+    savePlotlyFig(fig, written[0], "html")
+    if importlib.util.find_spec("kaleido") is not None:
+        try:
+            savePlotlyFig(fig, path.with_suffix(".png"), "png", scale=scale)
+            written.append(path.with_suffix(".png"))
+        except Exception as err:  # kaleido needs a Chrome install; the HTML output is unaffected
+            print(f"PNG export skipped for {path.name}: {err}")
+    return written
+
+
+# ------------------------------------------------------------------ shared figure style
+# Categorical palette in fixed order (validated for color vision deficiency and normal-vision separation). Assign
+# series in this order and keep an entity's color across figures.
+PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"]
+TEXT, MUTED, GRID, BODY, EARTH = "#0b0b0b", "#52514e", "#e6e6e3", "#9a9893", "#5a8fd6"
+FONT = {"family": "Arial, Helvetica, sans-serif", "size": 12, "color": TEXT}
+
+
+def axisIds(fig: go.Figure, row: int, col: int) -> tuple:
+    """Return the Plotly axis reference names (e.g. "x2", "y2") of a cartesian subplot."""
+    sp = fig.get_subplot(row, col)
+    return sp.xaxis.plotly_name.replace("axis", ""), sp.yaxis.plotly_name.replace("axis", "")
+
+
+def equalAxes(fig: go.Figure, row: int, col: int) -> None:
+    """Use equal data scales on both axes of a subplot."""
+    xid, _ = axisIds(fig, row, col)
+    fig.update_yaxes(scaleanchor=xid, scaleratio=1, row=row, col=col)
+
+
+def styleFigure(fig: go.Figure, title: str, width: int, height: int) -> None:
+    """Apply the shared look: white surface, recessive grid and axes, legend without a frame."""
+    fig.update_layout(
+        title={"text": title, "x": 0.5, "font": {"size": 16}},
+        template="plotly_white",
+        font=FONT,
+        width=width,
+        height=height,
+        margin={"l": 70, "r": 30, "t": 90, "b": 60},
+        legend={"bgcolor": "rgba(255,255,255,0.85)", "font": {"size": 11}},
+        hoverlabel={"font": {"family": FONT["family"]}},
+    )
+    axis = {
+        "showline": True,
+        "linecolor": MUTED,
+        "mirror": True,
+        "gridcolor": GRID,
+        "zeroline": False,
+        "ticks": "outside",
+        "tickcolor": MUTED,
+        "tickfont": {"color": MUTED},
+    }
+    fig.update_xaxes(**axis)
+    fig.update_yaxes(**axis)
+    fig.update_annotations(font={"family": FONT["family"]})
+
+
+def drawBody(fig: go.Figure, row: int, col: int, center, radius: float, label: str, color=BODY, label_pos="below"):
+    """Draw a filled circle (true scale in data units) plus a direct label ("below", "above", "left", "right")."""
+    fig.add_shape(
+        type="circle",
+        x0=center[0] - radius,
+        x1=center[0] + radius,
+        y0=center[1] - radius,
+        y1=center[1] + radius,
+        fillcolor=color,
+        line_width=0,
+        layer="above",
+        row=row,
+        col=col,
+    )
+    if label:
+        shifts = {"below": (0, -16), "above": (0, 16), "left": (-34, 0), "right": (34, 0)}
+        xs, ys = shifts[label_pos]
+        xid, yid = axisIds(fig, row, col)
+        fig.add_annotation(
+            x=center[0],
+            y=center[1],
+            xref=xid,
+            yref=yid,
+            text=label,
+            showarrow=False,
+            xshift=xs,
+            yshift=ys,
+            font={"size": 11, "color": TEXT},
+        )
+
+
+def labelPoint(fig: go.Figure, row: int, col: int, xy, text: str, color=TEXT, symbol="circle", position="top right"):
+    """Add a marker plus a direct text label."""
+    fig.add_trace(
+        go.Scatter(
+            x=[xy[0]],
+            y=[xy[1]],
+            mode="markers+text",
+            text=[text],
+            textposition=position,
+            textfont={"size": 11, "color": TEXT},
+            marker={"symbol": symbol, "size": 9, "color": color, "line": {"color": "white", "width": 1.2}},
+            showlegend=False,
+            hovertemplate=f"{text}<br>x = %{{x:.1f}}<br>y = %{{y:.1f}}<extra></extra>",
+        ),
+        row=row,
+        col=col,
+    )
+
+
+def circlePoints(center, radius: float, n: int = 240) -> tuple:
+    """Return x, y points on a circle (for outlines that need a legend entry)."""
+    th = np.linspace(0.0, 2.0 * np.pi, n)
+    return center[0] + radius * np.cos(th), center[1] + radius * np.sin(th)
+
+
+def arrow(fig: go.Figure, row: int, col: int, tail, head, text: str = "", color=TEXT) -> None:
+    """Draw an arrow in data coordinates, optionally labeled at the head."""
+    xid, yid = axisIds(fig, row, col)
+    fig.add_annotation(
+        x=head[0],
+        y=head[1],
+        ax=tail[0],
+        ay=tail[1],
+        xref=xid,
+        yref=yid,
+        axref=xid,
+        ayref=yid,
+        showarrow=True,
+        arrowhead=2,
+        arrowsize=1.2,
+        arrowwidth=1.4,
+        arrowcolor=color,
+        text="",
+    )
+    if text:
+        fig.add_annotation(
+            x=head[0],
+            y=head[1],
+            xref=xid,
+            yref=yid,
+            text=text,
+            showarrow=False,
+            xshift=12,
+            yshift=10,
+            font={"size": 11, "color": color},
+        )
