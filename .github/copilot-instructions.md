@@ -48,7 +48,7 @@ src/astro_tools/
     periodicLagrangeOrbits.csv  # Package data, read via importlib.resources
 
 examples/
-  Solve_NRHOs_CR3BP.py      # NRHO solver example
+  solve_nrho_cr3bp.py      # NRHO solver example
   lunar_free_return/        # Free return: patched conics -> CR3BP -> DE440 ephemeris (run.py driver)
   heteroclinic_lyapunov/    # L1 -> L2 Lyapunov heteroclinic connection, Earth-Moon CR3BP (run.py driver)
   data/Orbits/              # Pickle output from the NRHO example
@@ -81,7 +81,7 @@ ruff format .
 Examples import the installed package, so they run from any directory. The NRHO example writes to `examples/data/Orbits/`:
 
 ```bash
-python examples/Solve_NRHOs_CR3BP.py
+python examples/solve_nrho_cr3bp.py
 python examples/lunar_free_return/run.py   # downloads ~33 MB of NAIF kernels on the first run
 python examples/heteroclinic_lyapunov/run.py
 ```

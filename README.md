@@ -74,7 +74,7 @@ print(f"L1 position: {L_points[0]}")
 print(f"L2 position: {L_points[1]}")
 ```
 
-For a complete working example, see `examples/Solve_NRHOs_CR3BP.py`, which solves the 9:2 and 4:1 L2 Southern Near Rectilinear Halo Orbits.
+For a complete working example, see `examples/solve_nrho_cr3bp.py`, which solves the 9:2 and 4:1 L2 Southern Near Rectilinear Halo Orbits.
 
 ## Project Structure
 
@@ -124,7 +124,7 @@ src/astro_tools/
     periodicLagrangeOrbits.csv  # Packaged periodic orbit table (read by astro.periodicOrbitDf)
 
 examples/
-  Solve_NRHOs_CR3BP.py      # NRHO solver example
+  solve_nrho_cr3bp.py      # NRHO solver example
   lunar_free_return/        # Lunar free return: patched conics -> CR3BP -> DE440 ephemeris (run.py)
   heteroclinic_lyapunov/    # L1 -> L2 Lyapunov heteroclinic connection in the Earth-Moon CR3BP (run.py)
   data/Orbits/              # Pickle output from the NRHO example
@@ -471,7 +471,7 @@ This library includes working example scripts that demonstrate key capabilities:
 
 ### Solving Near Rectilinear Halo Orbits (NRHOs)
 
-`examples/Solve_NRHOs_CR3BP.py` solves two Earth-Moon NRHOs (9:2 and 4:1 L2 Southern) using ASSET-based periodic orbit solver. Initial conditions are taken from Dr. Emily Zimovan-Spreen's PhD dissertation. The script:
+`examples/solve_nrho_cr3bp.py` solves two Earth-Moon NRHOs (9:2 and 4:1 L2 Southern) using ASSET-based periodic orbit solver. Initial conditions are taken from Dr. Emily Zimovan-Spreen's PhD dissertation. The script:
 1. Defines the Earth-Moon CR3BP system
 2. Sets up initial guesses from literature
 3. Applies differential correction with ASSET optimizer
@@ -527,7 +527,7 @@ It runs in well under a minute (plus PNG export time) and writes six figures and
 
 ```bash
 pip install -e ".[examples]"
-python examples/Solve_NRHOs_CR3BP.py
+python examples/solve_nrho_cr3bp.py
 python examples/lunar_free_return/run.py
 python examples/heteroclinic_lyapunov/run.py
 ```

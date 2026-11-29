@@ -17,7 +17,7 @@ pip install -e ".[examples,dev]"       # editable install, plus prettytable and 
 ruff check .            # lint
 ruff check . --fix      # lint with autofix
 ruff format .           # format
-python examples/Solve_NRHOs_CR3BP.py   # works from any CWD; writes to examples/data/Orbits/
+python examples/solve_nrho_cr3bp.py   # works from any CWD; writes to examples/data/Orbits/
 python examples/lunar_free_return/run.py   # ~40 s; downloads NAIF kernels on first run; writes examples/output/lunar_free_return/
 python examples/heteroclinic_lyapunov/run.py   # writes examples/output/heteroclinic_lyapunov/
 ```
