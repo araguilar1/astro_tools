@@ -14,9 +14,7 @@ Astro Tools provides a comprehensive suite of numerical methods and models for:
 - **Optimal control problems** (low-thrust trajectory optimization)
 - **Multi-body dynamics** (CR3BP extensions including solar perturbations)
 
-This library offers a **dual-language implementation**:
-- **Python** (primary): Full-featured implementation with integration to the ASSET optimal control library
-- **Julia** (secondary): Standalone module (`Astro.jl`) for high-performance differential equation solving
+The library is written in Python and integrates with the ASSET optimal control library.
 
 ## Key Features
 
@@ -50,8 +48,8 @@ This library offers a **dual-language implementation**:
 ### Creating a CR3BP System
 
 ```python
-from astro import CelestialObject, characteristicQuantities
-from Models.CR3BP import CR3BP
+from astro_tools.astro import CelestialObject, characteristicQuantities
+from astro_tools.models.cr3bp import CR3BP
 
 # Define the two primary bodies
 earth = CelestialObject("Earth")
@@ -67,7 +65,7 @@ ode = CR3BP(cq["mu"], cq["lstar"], cq["tstar"])
 ### Computing Lagrange Points
 
 ```python
-from astro import lagrangePoints
+from astro_tools.astro import lagrangePoints
 
 # Compute all five Lagrange points (L1-L5)
 L_points = lagrangePoints(ode.mu)  # Returns positions in rotating frame
@@ -76,77 +74,100 @@ print(f"L1 position: {L_points[0]}")
 print(f"L2 position: {L_points[1]}")
 ```
 
-For complete working examples, see:
-- `examples/Solve_NRHOs_CR3BP.py` - Solves 9:2 and 4:1 L2 Southern Near Rectilinear Halo Orbits
-- `examples/Solve_NRHOs_CR3BP.jl` - Julia implementation of NRHO solver
+For a complete working example, see `examples/Solve_NRHOs_CR3BP.py`, which solves the 9:2 and 4:1 L2 Southern Near Rectilinear Halo Orbits.
 
 ## Project Structure
 
 ```
-astro.py              # Core: CelestialObject class, CR3BP ODEs, Lagrange points, Jacobi constant,
-                      #   differential correctors (solveLyapunov, solveHalo), continuation methods
-general_utils.py      # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
-                      #   osculating elements, JPL 3-Body API client (Jpl3BodyData)
-plot_utils.py         # Plotly-based 3D trajectory/Poincare plotting
-asset_utils.py        # ASSET optimal control solver wrappers (Jet parallel jobs)
-data_utils.py         # Pickle serialization (writeDataToPkl / readDataFromPkl)
-Astro.jl              # Julia port of astro.py (standalone module, uses DifferentialEquations.jl)
+pyproject.toml              # Package metadata, dependencies, setuptools config
+ruff.toml                   # Ruff lint and format configuration
 
-Models/
-  CR3BP.py            # ASSET-format CR3BP ODE (CR3BPFrame, CR3BP classes)
-  BCR4BP.py           # Bicircular Restricted 4-Body Problem (Sun perturbation)
-  CR3BP_LT.py         # CR3BP with low-thrust (mass + control variables)
-  CR3BP_ST.py         # CR3BP with Sundman Transform (regularization near P2)
-  EPPR_ST.py          # Ephemeris Pulsating Rotating frame with Sundman Transform
-  LVLH_CR3BP.py       # Local Vertical Local Horizontal frame for RPO
+src/astro_tools/
+  __init__.py               # __version__ (does not import submodules)
+  astro.py                  # scipy-only core: CelestialObject, CR3BP ODEs, Lagrange points, Jacobi constant,
+                            #   differential correctors (solveLyapunov, solveHalo), continuation methods
+  two_body.py               # numpy-only Keplerian tools: universal-variable propagation, v-infinity vectors,
+                            #   flyby turn angle, B-plane, sphere of influence, Hohmann transfer
+  frames.py                 # numpy-only CR3BP rotating <-> inertial, and CR3BP <-> ephemeris (instantaneous
+                            #   Earth-Moon frame) transformations
 
-CR3BP_Utils/
-  stm.py              # State Transition Matrix computation (serial & parallel)
-  manifolds.py        # Stable/unstable manifold computation along periodic orbits
-  events.py           # ASSET integrator event functions (axis crossings, distance triggers)
-  solve_periodic_orbit.py  # Generic periodic orbit solver using ASSET phase optimization
-  constraints.py      # ASSET equality/inequality constraints (position matching, keep-out zones)
-  objectives.py       # ASSET objective functions (delta-V minimization, low-thrust optimal)
-  control_laws.py     # VNB-frame thrust direction control laws
-  ftle.py             # Finite-Time Lyapunov Exponent computation
+  models/                   # ASSET ODE models
+    cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes)
+    bcr4bp.py               # Bicircular Restricted 4-Body Problem (Sun perturbation)
+    cr3bp_lt.py             # CR3BP with low-thrust (mass + control variables)
+    cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
+    eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
+    lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
+    ephemeris.py            # Earth-centered DE440 N-body ODE (EphemerisNBody) with consistent indirect terms
 
-examples/             # Example scripts (Python + Julia NRHO solvers)
-data/                 # Pickle orbit files, periodicLagrangeOrbits.csv
+  cr3bp_utils/              # ASSET building blocks and computations
+    stm.py                  # State Transition Matrix computation (serial & parallel)
+    lyapunov.py             # Planar Lyapunov orbits: linear guess, corrector, continuation, Jacobi targeting
+    manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch, plane crossings)
+    connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement
+    events.py               # ASSET integrator event functions (axis crossings, distance triggers)
+    solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization
+    constraints.py          # ASSET equality/inequality constraints (position matching, keep-out zones)
+    objectives.py           # ASSET objective functions (delta-V minimization, low-thrust optimal)
+    control_laws.py         # VNB-frame thrust direction control laws
+    ftle.py                 # Finite-Time Lyapunov Exponent computation
+
+  utils/
+    general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
+                            #   osculating elements, JPL 3-Body API client (Jpl3BodyData)
+    plotting.py             # Plotly trajectory/Poincare plotting, savers, and the shared figure style
+    pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
+    asset.py                # ASSET optimal control solver wrappers (Jet parallel jobs)
+    spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states
+
+  data/
+    periodicLagrangeOrbits.csv  # Packaged periodic orbit table (read by astro.periodicOrbitDf)
+
+examples/
+  Solve_NRHOs_CR3BP.py      # NRHO solver example
+  lunar_free_return/        # Lunar free return: patched conics -> CR3BP -> DE440 ephemeris (run.py)
+  heteroclinic_lyapunov/    # L1 -> L2 Lyapunov heteroclinic connection in the Earth-Moon CR3BP (run.py)
+  data/Orbits/              # Pickle output from the NRHO example
+  data/kernels/             # SPICE kernels, downloaded on first use (gitignored)
+  output/                   # Example figures (gitignored)
 ```
+
+Import paths mirror this layout, for example `from astro_tools.cr3bp_utils.stm import computeStm` or
+`from astro_tools.utils.general import EARTH_MOON_CR3BP_DAY`.
 
 ## Installation and Dependencies
 
+### Installing
+
+Install the package into any conda or virtual environment with pip. Activate the environment, then run from the
+repository root:
+
+```bash
+pip install -e .                    # editable install: source edits take effect without reinstalling
+pip install -e ".[examples,dev]"    # also install prettytable (examples) and ruff (dev)
+```
+
+Drop `-e` for a regular (non-editable) install. Once installed, `import astro_tools` works from any directory.
+
 ### Python Dependencies
 
-**Core scientific computing:**
-- numpy
-- scipy
-- pandas
-- matplotlib
-- plotly
-- requests
+pip installs these automatically from `pyproject.toml`:
 
-**Optimal control (required for Models/ and CR3BP_Utils/):**
-- asset_asrl
+- **Core scientific computing:** numpy, scipy, pandas, plotly, requests, spiceypy (SPICE ephemerides)
+- **Optimal control (required for `models/`, `cr3bp_utils/`, `utils/general.py`, `utils/asset.py`):** asset_asrl
+- **Optional extras:** `examples` (prettytable), `dev` (ruff)
 
-**Note:** The module `astro.py` does NOT depend on ASSET and uses scipy directly for integration and root-finding.
+**Note:** The module `astro_tools.astro` does NOT depend on ASSET and uses scipy directly for integration and
+root-finding.
 
-### Julia Dependencies (for Astro.jl)
+### Linting and Formatting
 
-- LinearAlgebra
-- StaticArrays
-- DifferentialEquations
-- Roots
-- CSV
-- DataFrames
-- Plots
+Code is linted and formatted with [ruff](https://docs.astral.sh/ruff/), configured in `ruff.toml`:
 
-### Installation Notes
-
-- **No package manager or virtual environment is currently configured**
-- Scripts are run directly: `python examples/Solve_NRHOs_CR3BP.py`
-- Example scripts use `sys.path.append` to locate the project root
-- Imports reference modules by relative path from project root (e.g., `from Models.CR3BP import CR3BP`)
+```bash
+ruff check .
+ruff format .
+```
 
 ## Key Technical Concepts
 
@@ -292,9 +313,9 @@ where:
 6. Repeat until convergence (|f(x₀)| < tolerance)
 
 **Implementations in this library:**
-- `solveLyapunov(x0, T, mu)` in `astro.py`: Scipy-based solver for planar Lyapunov orbits
-- `solveHalo(x0, T, mu)` in `astro.py`: Scipy-based solver for 3D Halo orbits
-- `solvePeriodic(x0, T, ode, fix_init)` in `CR3BP_Utils/solve_periodic_orbit.py`: ASSET-based general periodic orbit solver with flexible constraints
+- `solveLyapunov(x0, T, mu)` in `src/astro_tools/astro.py`: Scipy-based solver for planar Lyapunov orbits
+- `solveHalo(x0, T, mu)` in `src/astro_tools/astro.py`: Scipy-based solver for 3D Halo orbits
+- `solvePeriodic(x0, T, ode, fix_init)` in `src/astro_tools/cr3bp_utils/solve_periodic_orbit.py`: ASSET-based general periodic orbit solver with flexible constraints
 
 **Advantages:**
 - Extremely fast convergence (quadratic near solution)
@@ -322,7 +343,7 @@ where r is the distance to P2.
 - **Disadvantage**: Equations become more complex; additional state variable needed
 - **Use case**: Essential for low-altitude lunar orbits or trajectories with close lunar flybys
 
-**Implementation:** See `Models/CR3BP_ST.py` for the CR3BP formulation with Sundman Transform.
+**Implementation:** See `src/astro_tools/models/cr3bp_st.py` for the CR3BP formulation with Sundman Transform.
 
 ### Manifolds
 
@@ -346,7 +367,7 @@ where r is the distance to P2.
 - **Mission design**: Gateway station transfers, ballistic lunar transfers, asteroid tour missions
 - **Chaos and transport**: Understanding how trajectories move between different regions of phase space
 
-**Implementation:** See `CR3BP_Utils/manifolds.py` for manifold computation along periodic orbits.
+**Implementation:** See `src/astro_tools/cr3bp_utils/manifolds.py` for manifold computation along periodic orbits.
 
 ### Finite-Time Lyapunov Exponent (FTLE)
 
@@ -376,7 +397,7 @@ where σmax is the largest singular value of the flow map Φ.
 4. Apply FTLE formula
 5. Visualize as a scalar field (color map or contour plot)
 
-**Implementation:** See `CR3BP_Utils/ftle.py` for FTLE computation utilities.
+**Implementation:** See `src/astro_tools/cr3bp_utils/ftle.py` for FTLE computation utilities.
 
 ## Code Organization and Conventions
 
@@ -394,24 +415,14 @@ where σmax is the largest singular value of the flow map Φ.
 - **Module-level constants**: `UPPER_SNAKE_CASE`
   - Examples: `EARTH_MOON_CR3BP_MU`, `M_TO_KM`, `EARTH_MOON_CR3BP_DAY`
 
-- **ASSET alias convention** (top of files in Models/ and CR3BP_Utils/):
+- **ASSET alias convention** (top of files in `models/` and `cr3bp_utils/`):
   ```python
   import asset_asrl as ast
+
   vf = ast.VectorFunctions
   oc = ast.OptimalControl
   Args = vf.Arguments
   ```
-
-### Julia Naming Conventions
-
-- **Types**: `CamelCase`
-  - Examples: `CelestialObject`, `BodyData`
-
-- **Functions**: `snake_case`
-  - Examples: `characteristic_quantities()`, `solve_halo()`, `lagrange_points()`
-
-- **In-place functions**: `snake_case!` (with exclamation mark)
-  - Examples: `cr3bp_ode!()`, `cr3bp_ode_stm!()`
 
 ### Docstring Style
 
@@ -421,31 +432,36 @@ where σmax is the largest singular value of the flow map Φ.
 
 **Example:**
 ```python
-def solveHalo(x0, T, mu, tol=1e-12, max_iter=100):
+def solveHalo(ndx, t, mu=0.0121, direction=-1, max_iter=50):
     """
-    Solve for a periodic Halo orbit using differential correction.
+    Solve for a halo orbit using a differential corrector.
 
     Parameters
     ----------
-    x0 : array_like, shape (6,)
-        Initial guess for state vector [x, y, z, vx, vy, vz]
-    T : float
-        Initial guess for orbital period (non-dimensional time)
-    mu : float
-        CR3BP mass ratio
-    tol : float, optional
-        Convergence tolerance (default: 1e-12)
+    ndx : np.ndarray, shape (42,)
+        Initial guess: non-dimensional state [x, y, z, vx, vy, vz] followed by the
+        flattened 6x6 identity STM.
+    t : float
+        Initial guess for the half-period (time to the next x-z plane crossing).
+    mu : float, optional
+        CR3BP mass ratio (default is 0.0121).
+    direction : int, optional
+        Direction of the x-z plane crossing event passed to solve_ivp (default is -1).
     max_iter : int, optional
-        Maximum number of iterations (default: 100)
+        Maximum number of corrector iterations (default is 50).
 
     Returns
     -------
-    x0_corrected : ndarray, shape (6,)
-        Corrected initial state for periodic orbit
-    T_corrected : float
-        Corrected orbital period
-    converged : bool
-        True if differential correction converged
+    traj : np.ndarray, shape (42, n)
+        States and STMs along one full period of the corrected orbit.
+    period : float
+        Period of the corrected orbit.
+
+    Raises
+    ------
+    RuntimeError
+        If the crossing event fires at the initial state (direction has the same sign as the initial y-velocity),
+        or the corrector diverges (non-finite constraint norm) or does not converge within max_iter iterations.
     """
 ```
 
@@ -455,46 +471,79 @@ This library includes working example scripts that demonstrate key capabilities:
 
 ### Solving Near Rectilinear Halo Orbits (NRHOs)
 
-**Python:** `examples/Solve_NRHOs_CR3BP.py`
-
-Solves two Earth-Moon NRHOs (9:2 and 4:1 L2 Southern) using ASSET-based periodic orbit solver. Initial conditions are taken from Dr. Emily Zimovan-Spreen's PhD dissertation. The script:
+`examples/Solve_NRHOs_CR3BP.py` solves two Earth-Moon NRHOs (9:2 and 4:1 L2 Southern) using ASSET-based periodic orbit solver. Initial conditions are taken from Dr. Emily Zimovan-Spreen's PhD dissertation. The script:
 1. Defines the Earth-Moon CR3BP system
 2. Sets up initial guesses from literature
 3. Applies differential correction with ASSET optimizer
 4. Validates results against published Jacobi constant and period values
 5. Saves converged trajectories to pickle files
 
-**Julia:** `examples/Solve_NRHOs_CR3BP.jl`
+### Lunar Free Return: From Patched Conics to Ephemeris
 
-Julia implementation of the same NRHO solver, demonstrating the `Astro.jl` standalone module.
+`examples/lunar_free_return/run.py` designs an Apollo-style circumlunar free return the way a trajectory designer
+would, each fidelity level seeding the next. It departs a 185 km circular parking orbit with one impulsive tangential
+TLI burn, flies behind the Moon at 250 km altitude, and returns to the entry interface (121.92 km) at a -6.5 deg flight
+path angle with no further maneuvers.
+
+1. **Patched conics** (`patched_conic.py`): planar Earth two-body + lunar sphere of influence, solved over the SOI
+   arrival angle and TLI speed. It targets the prograde, near-symmetric figure-8 (the retrograde-return root also
+   satisfies the entry angle but costs more).
+2. **CR3BP** (`cr3bp_stage.py`): two-phase ASSET collocation (TLI to perilune, perilune to entry) with adaptive mesh.
+3. **Ephemeris** (`ephemeris_stage.py`): DE440 Earth-centered J2000 model (`models.ephemeris.EphemerisNBody`), seeded by
+   mapping the CR3BP solution through the instantaneous Earth-Moon frame, adding one effect at a time: Earth + Moon,
+   + Sun, + Earth J2.
+4. **Operational design**: + 28.5 deg parking orbit inclination (due-east launch from KSC), minimizing TLI delta-V.
+
+Every converged solution is verified by integrating outward from perilune. The script also flies each lower-fidelity
+TLI state uncorrected in the next model to show why the corrections are needed. It writes four figures and a
+`summary.md` comparison table to `examples/output/lunar_free_return/` (interactive Plotly HTML, plus PNG if
+`kaleido` is installed), and downloads ~33 MB of NAIF kernels
+(`naif0012.tls`, `de440s.bsp`, `pck00011.tpc`) to `examples/data/kernels/` on the first run.
+
+### Heteroclinic Connection Between L1 and L2 Lyapunov Orbits
+
+`examples/heteroclinic_lyapunov/run.py` builds a zero-delta-V heteroclinic connection in the Earth-Moon CR3BP: a
+trajectory that leaves an L1 planar Lyapunov orbit along its unstable manifold and arrives at an L2 Lyapunov orbit of
+the same energy along its stable manifold, passing below the Moon.
+
+1. **Lyapunov orbits** (`cr3bp_utils.lyapunov`): both families are continued from the linearized solution, and the
+   members at C = 3.14 are found by secant iteration (both necks of the lunar region are open below C(L2) = 3.172).
+2. **Manifolds** (`cr3bp_utils.manifolds.ManifoldBranch`): 50 km step-offs along the monodromy eigenvectors, mapped
+   around each orbit with the STM and rescaled onto the energy surface, propagated to the section x = 1 - mu, y < 0.
+3. **Poincare section**: on a common energy, a planar state on the section is fixed by (y, vy), so the intersections
+   of the two closed manifold cuts are connections. Among the energies sampled (3.17 to 3.12), the first cuts start
+   to intersect between C = 3.16 and 3.15.
+4. **Refinement** (`cr3bp_utils.connections`): Newton iteration on the two step-off phases takes the patch from the
+   grid-interpolated guess (~0.2 km, ~3 cm/s mismatch) to ~1e-6 km and ~1e-7 m/s. The mirror image under the CR3BP
+   symmetry is the L2 -> L1 return, closing a heteroclinic cycle.
+5. **Verification**: the patch state, integrated both ways, approaches each orbit at its monodromy e-folding rate,
+   and a step-off study (50 km to 1 km) shows the patch point is independent of the step-off distance while the time
+   of flight grows like ln(1/d) at the predicted rate.
+
+It runs in well under a minute (plus PNG export time) and writes six figures and a `summary.md` to
+`examples/output/heteroclinic_lyapunov/`.
 
 ### Running Examples
 
 ```bash
-# Python version
+pip install -e ".[examples]"
 python examples/Solve_NRHOs_CR3BP.py
-
-# Julia version
-julia examples/Solve_NRHOs_CR3BP.jl
+python examples/lunar_free_return/run.py
+python examples/heteroclinic_lyapunov/run.py
 ```
 
-**Note:** Python examples use `sys.path.append(str(pathlib.Path(__file__).parents[1].absolute()))` to locate the project root, so they can be run from any directory.
+Examples import the installed `astro_tools` package, so they can be run from any directory. The NRHO example writes
+its output to `examples/data/Orbits/`, next to the script.
 
-### Computed Data
+### Data
 
-The `data/` directory contains:
-- **Pickle files** (`.pkl`): Saved trajectory data from example scripts
-- **`periodicLagrangeOrbits.csv`**: Tabulated periodic orbit families with initial conditions and properties
+- **`src/astro_tools/data/periodicLagrangeOrbits.csv`**: Tabulated periodic orbit families with initial conditions and
+  properties. It ships with the package; load it with `astro_tools.astro.periodicOrbitDf()`.
+- **`examples/data/Orbits/*.pkl`**: Saved trajectory data from the example scripts.
 
 ## Additional Documentation
 
-For comprehensive developer documentation, see **`CLAUDE.md`**, which includes:
-- **Detailed common patterns**: Step-by-step recipes for typical tasks
-- **ASSET ODE class design patterns**: How to create new dynamical models
-- **Complete function and class listings**: Full API reference for each module
-- **Integration instructions for coding agents**: Guidelines for AI assistants working with this codebase
-
-The `CLAUDE.md` file serves as the detailed technical reference, while this README provides an accessible entry point for new users.
+Guidance for AI coding agents lives in **`.claude/CLAUDE.md`** (Claude Code) and **`.github/copilot-instructions.md`** (GitHub Copilot). These cover the repository's architecture, state-vector conventions, and lint commands. For per-module function and class listings, see the module-level docstring at the top of each file.
 
 ## Disclaimer
 
