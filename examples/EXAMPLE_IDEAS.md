@@ -3,7 +3,7 @@
 Candidate examples that build on what the package already has. Each one would also add reusable tools to the package.
 Tools marked "exists" were moved into the package from the current examples.
 Existing examples for reference: `solve_nrho_cr3bp.py`, `lunar_free_return/`, `heteroclinic_lyapunov/`,
-`ballistic_lunar_transfer/`, `nrho_stationkeeping/`, and `halo_families/`.
+`ballistic_lunar_transfer/`, `nrho_stationkeeping/`, `halo_families/`, and `jupiter_gravity_assist/`.
 
 ## Top three
 
@@ -92,7 +92,20 @@ Together with the heteroclinic cycle, these give the full chain of connections. 
 `connectionTrajectory`, and `frames.mirrorTrajectory` already work for homoclinic connections (both branches from
 the same orbit).
 
+### 8. Interplanetary transfer with gravity assists (done: `jupiter_gravity_assist/`)
+
+- Earth -> Mars -> Earth -> Jupiter (Europa Clipper's MEGA), all maneuvers impulsive, with porkchop plots.
+- Patched conics with an analytic ephemeris, then DE440, then a Sun-centered full ephemeris model.
+- Two flavors that differ only in the ephemeris software: spiceypy and ANISE.
+
+New package tools (all exist now): `two_body.lambert` and `lambertGrid` (Izzo, multi-revolution), `interplanetary.py`
+(`approximatePlanetState`, `porkchopGrid`, `poweredFlyby`), `utils/ephemerides.py` (`SpiceEphemeris`,
+`AniseEphemeris`, `readGmKernel`), `EphemerisNBody.from_ephemeris`, `cr3bp_utils/gravity_assist.py` (`FlybyChain`,
+`solveFlybyChain`, seeds and plane pins), and `plotting.porkchopContours`. Natural next steps with them: a VEEGA or
+Delta-V-EGA (Juno-style) sequence with a deep space maneuver node, a launch period study, and a Saturn or outer-planet
+tour.
+
 ## Suggested order
 
-- #1, #2, and #4 are done. Next, #3 reuses the NRHO from #1 as its target orbit.
+- #1, #2, #4, and #8 are done. Next, #3 reuses the NRHO from #1 as its target orbit.
 - For something quick, #7 extends `heteroclinic_lyapunov/`, and `continuation.py` from #4 can supply its orbits.

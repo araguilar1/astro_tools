@@ -86,9 +86,12 @@ src/astro_tools/
   __init__.py               # __version__ (does not import submodules)
   astro.py                  # scipy-only core: CelestialObject, CR3BP ODEs, Lagrange points, Jacobi constant,
                             #   differential correctors (solveLyapunov, solveHalo), continuation methods
-  two_body.py               # numpy-only Keplerian tools: universal-variable propagation, radius crossings,
-                            #   J2 circular speed, v-infinity vectors, flyby turn angle, B-plane, sphere of
-                            #   influence, Hohmann transfer, orbit insertion delta-V
+  two_body.py               # numpy-only Keplerian tools: universal-variable propagation, Lambert (Izzo,
+                            #   multi-revolution, and a vectorized grid version), radius crossings, J2 circular
+                            #   speed, v-infinity vectors, flyby turn angle, B-plane, sphere of influence,
+                            #   Hohmann transfer, orbit insertion delta-V
+  interplanetary.py         # numpy-only interplanetary tools: JPL approximate planetary ephemeris, porkchop
+                            #   grids, powered flybys
   frames.py                 # numpy-only CR3BP rotating <-> inertial, and CR3BP <-> ephemeris (instantaneous
                             #   Earth-Moon frame) transformations, CR3BP <-> CR3BP (patched three-body),
                             #   apsis states, CR3BP mirror symmetry
@@ -100,9 +103,9 @@ src/astro_tools/
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
-    ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms, built from SPICE;
-                            #   unit/epoch conversions, CR3BP <-> ephemeris trajectory mapping (Earth- or
-                            #   Moon-centered), rotating views
+    ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms, built from SPICE
+                            #   or from any ephemeris source (spiceypy or ANISE); unit/epoch conversions,
+                            #   CR3BP <-> ephemeris trajectory mapping (Earth- or Moon-centered), rotating views
 
   cr3bp_utils/              # ASSET building blocks and computations
     stm.py                  # State Transition Matrix computation (serial & parallel), monodromy stability,
@@ -117,6 +120,9 @@ src/astro_tools/
                             #   with patch points along many revolutions of a periodic orbit
     stationkeeping.py       # Station-keeping building blocks: minimum-norm targeted maneuvers for many states,
                             #   finite difference Jacobian, Gates execution errors
+    gravity_assist.py       # Multiple shooting through a gravity-assist sequence in an ephemeris model:
+                            #   periapsis nodes, powered flybys, PSIOPT solve and delta-V optimization with a
+                            #   trust region on the epochs, seeds from patched conics
     connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement,
                             #   full connection trajectories
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
@@ -132,13 +138,14 @@ src/astro_tools/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
                             #   point-to-curve distance (distanceToPolyline),
                             #   osculating elements, JPL 3-Body API client (Jpl3BodyData)
-    plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, and the
-                            #   Broucke stability diagram background
+    plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, the
+                            #   Broucke stability diagram background, and porkchop contours
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # High-accuracy DOPRI87 integrator for any ODE, Jet parallel job wrappers
     spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states, body poles,
                             #   synodic angles (e.g. the Sun in the Earth-Moon frame)
     report.py               # Console stage banners and Markdown tables for scripts and examples
+    ephemerides.py          # Interchangeable ephemeris sources (spiceypy or ANISE), NAIF IDs, GM kernel parsing
 
   data/
     periodicLagrangeOrbits.csv  # Packaged periodic orbit table (read by astro.periodicOrbitDf)
@@ -150,6 +157,7 @@ examples/
   ballistic_lunar_transfer/ # Ballistic lunar transfer: patched CR3BPs -> BCR4BP -> DE440 ephemeris (run.py)
   nrho_stationkeeping/      # 9:2 NRHO in DE440 by multiple shooting, plus a year of orbit maintenance (run.py)
   halo_families/            # L1/L2 Lyapunov -> halo bifurcations -> NRHOs, Broucke stability diagram (run.py)
+  jupiter_gravity_assist/   # Earth-Mars-Earth-Jupiter: patched conics -> DE440 full ephemeris, spiceypy and ANISE
   data/Orbits/              # Pickle output from the NRHO example
   data/kernels/             # SPICE kernels, downloaded on first use (gitignored)
   output/                   # Example figures (gitignored)
@@ -168,6 +176,7 @@ repository root:
 ```bash
 pip install -e .                    # editable install: source edits take effect without reinstalling
 pip install -e ".[examples,dev]"    # also install prettytable (examples) and ruff (dev)
+pip install -e ".[anise]"           # also install ANISE (the second ephemeris flavor of jupiter_gravity_assist)
 ```
 
 Drop `-e` for a regular (non-editable) install. Once installed, `import astro_tools` works from any directory.
@@ -178,7 +187,7 @@ pip installs these automatically from `pyproject.toml`:
 
 - **Core scientific computing:** numpy, scipy, pandas, plotly, requests, spiceypy (SPICE ephemerides)
 - **Optimal control (required for `models/`, `cr3bp_utils/`, `utils/general.py`, `utils/asset.py`):** asset_asrl
-- **Optional extras:** `examples` (prettytable), `dev` (ruff)
+- **Optional extras:** `examples` (prettytable), `dev` (ruff), `anise` (ANISE ephemeris source)
 
 **Note:** The module `astro_tools.astro` does NOT depend on ASSET and uses scipy directly for integration and
 root-finding.
@@ -621,6 +630,32 @@ Every tabulated member of these families is corrected to the nearest computed or
 4-decimal precision. It runs in under 20 seconds and writes three figures and a `summary.md` to
 `examples/output/halo_families/`.
 
+### Earth to Jupiter with Gravity Assists, from Patched Conics to the Ephemeris Model
+
+`examples/jupiter_gravity_assist/run.py` designs an Earth-Mars-Earth-Jupiter (MEGA) transfer, the sequence Europa
+Clipper flies, with all maneuvers impulsive: departure from a 185 km parking orbit, a tangential burn at each flyby
+periapsis, and Jupiter orbit insertion (JOI) at 11.27 R_J into a 203-day orbit. It runs in two flavors that differ only
+in the software that evaluates the DE440 ephemeris: spiceypy and ANISE (`utils.ephemerides`). Both read the same kernel
+with the same constants, and their results agree to about 1e-3 mm/s.
+
+1. **Patched conics, analytic ephemeris** (JPL's approximate planetary elements, no ephemeris file): a global search
+   over launch dates in 2024-2025 and the three flight times (`two_body.lambertGrid`, `interplanetary.poweredFlyby`)
+   finds launch 2024-10-20, Mars 2025-03-05, Earth 2026-12-03, ballistic flybys, and 6,229 m/s in total.
+2. **Patched conics, DE440**: the design is polished with the real planet states, and also solved with the arrival
+   held at Clipper's (11 Apr 2030), which moves it close to Clipper's flown trajectory: launch 2024-10-18 (Clipper:
+   14 Oct), Mars 2025-03-01 (Clipper: 1 Mar). Porkchop plots of the Earth-Mars leg, of the Earth-Jupiter leg after
+   the Earth flyby, and of a direct transfer (C3 88.6 km^2/s^2, 1.73 km/s more in total) frame the design.
+3. **Full ephemeris model** (Sun-centered, every planet a point mass, `EphemerisNBody.from_ephemeris`): ASSET
+   multiple shooting between the periapses with patch points along each leg (`cr3bp_utils.gravity_assist`), solved and
+   optimized by PSIOPT. The minimum is 6,222 m/s with ballistic flybys at 1,272 km (Mars) and 2,720 km (Earth); with
+   Clipper's arrival date the Earth flyby is at 3,323 km, inside Clipper's planned 3,140-3,450 km. Every arc is
+   re-integrated at 1e-13 to check continuity (under 0.5 m).
+
+It runs in 3.5 to 5.5 minutes for both flavors (PSIOPT's multithreaded iterations vary from run to run) and writes
+porkchops, the trajectory in 2D and 3D, the encounters, a delta-V comparison, and a `summary.md` to
+`examples/output/jupiter_gravity_assist/` (one folder per flavor). The ANISE flavor needs `pip install -e ".[anise]"`;
+`--ephemeris spice` runs the spiceypy flavor alone.
+
 ### Running Examples
 
 ```bash
@@ -631,6 +666,7 @@ python examples/heteroclinic_lyapunov/run.py
 python examples/ballistic_lunar_transfer/run.py
 python examples/nrho_stationkeeping/run.py
 python examples/halo_families/run.py
+python examples/jupiter_gravity_assist/run.py   # both flavors; --ephemeris spice|anise for one
 ```
 
 Examples import the installed `astro_tools` package, so they can be run from any directory. The NRHO example writes

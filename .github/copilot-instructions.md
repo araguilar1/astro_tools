@@ -16,8 +16,9 @@ src/astro_tools/
   __init__.py               # __version__ only (must not import submodules)
   astro.py                  # scipy-only core: CelestialObject class, CR3BP ODEs, Lagrange points, Jacobi constant,
                             # differential correctors (solveLyapunov, solveHalo), continuation methods
-  two_body.py               # numpy-only Keplerian tools (keplerPropagate, timeToRadius, circularVelocityJ2,
-                            # insertionDeltaV, vInfinityVectors, bPlane, flyby geometry)
+  two_body.py               # numpy-only Keplerian tools (keplerPropagate, lambert, lambertGrid, timeToRadius,
+                            # circularVelocityJ2, insertionDeltaV, vInfinityVectors, bPlane, flyby geometry)
+  interplanetary.py         # numpy-only approximatePlanetState (JPL elements), porkchopGrid, poweredFlyby
   frames.py                 # numpy-only CR3BP rotating <-> inertial and CR3BP <-> ephemeris frame transformations,
                             # cr3bpToCr3bp (patched three-body), apsisState, mirrorTrajectory
   models/                   # ASSET ODE models
@@ -28,6 +29,7 @@ src/astro_tools/
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
     ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms; from_spice,
+                            # from_ephemeris (spiceypy or ANISE source, TabulatedFrame),
                             # unit/epoch conversions, body states, CR3BP <-> ephemeris trajectory mapping
                             # (model centered on either primary), rotating_axes_positions
   cr3bp_utils/              # ASSET building blocks and computations
@@ -43,6 +45,8 @@ src/astro_tools/
                             # shootingDefects, shootingTrajectory
     stationkeeping.py       # minimumNormManeuvers (many states at once, shared Jacobian), finiteDifferenceJacobian,
                             # gatesExecutionError
+    gravity_assist.py       # FlybyChain (periapsis-to-periapsis multiple shooting in an ephemeris model, ASSET
+                            # VectorFunction defects), solveFlybyChain (PSIOPT, epoch trust region), seeds, plane pins
     connections.py          # Heteroclinic connections: cut intersections + Newton refinement (findConnections),
                             # connectionTrajectory
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
@@ -56,12 +60,14 @@ src/astro_tools/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
                             # distanceToPolyline,
                             # osculating elements, JPL 3-Body API client (Jpl3BodyData)
-    plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, brouckeDiagram
+    plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, brouckeDiagram,
+                            # porkchopContours
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # highAccuracyIntegrator (DOPRI87, any ODE), Jet parallel job wrappers
     spice.py                # SPICE kernel download/loading (never on import), TDB Julian dates, ephemeris states,
                             # bodyPole, synodicAngle, epochOfSynodicAngle
     report.py               # printStage, tableToMarkdown (shared by the example drivers)
+    ephemerides.py          # SpiceEphemeris, AniseEphemeris (same interface), naifId, readGmKernel
   data/
     periodicLagrangeOrbits.csv  # Package data, read via importlib.resources
 
@@ -72,13 +78,14 @@ examples/
   ballistic_lunar_transfer/ # Low-energy transfer to the Moon using the Sun: patched CR3BPs -> BCR4BP -> DE440
   nrho_stationkeeping/      # 9:2 NRHO: CR3BP -> DE440 baseline by multiple shooting -> orbit maintenance Monte Carlo
   halo_families/            # L1/L2 Lyapunov -> halo bifurcations -> NRHOs; stability index and Broucke diagram
+  jupiter_gravity_assist/   # Earth-Mars-Earth-Jupiter: patched conics -> DE440 full ephemeris; spiceypy and ANISE
   data/Orbits/              # Pickle output from the NRHO example
   data/kernels/             # SPICE kernels downloaded on demand (gitignored)
 ```
 
 ## Dependencies
 
-Python: numpy, scipy, pandas, plotly, requests, spiceypy, asset_asrl. The example scripts also use prettytable.
+Python: numpy, scipy, pandas, plotly, requests, spiceypy, asset_asrl. The example scripts also use prettytable, and the ANISE flavor of `jupiter_gravity_assist` uses anise (the `anise` extra).
 
 `pyproject.toml` uses setuptools with `packages.find` under `src/`, so new subpackages with an `__init__.py` are picked up automatically. Non-Python files must be listed in `[tool.setuptools.package-data]`. The version is single-sourced from `astro_tools.__version__`. prettytable is in the `examples` extra and ruff is in the `dev` extra.
 
@@ -108,6 +115,7 @@ python examples/heteroclinic_lyapunov/run.py
 python examples/ballistic_lunar_transfer/run.py   # ~2.5 min
 python examples/nrho_stationkeeping/run.py   # ~5 min
 python examples/halo_families/run.py   # ~20 s
+python examples/jupiter_gravity_assist/run.py   # 3.5-5.5 min, spiceypy and ANISE flavors (pip install -e ".[anise]")
 ```
 
 Examples are built on the package: an example keeps only its mission-specific design (constants, problem assembly, studies, figures), and anything reusable goes into the package and is imported. Check the package before writing a helper in an example.
