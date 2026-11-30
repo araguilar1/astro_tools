@@ -30,3 +30,4 @@ examples/output/lunar_free_return/
 examples/output/heteroclinic_lyapunov/
 examples/output/ballistic_lunar_transfer/
 examples/output/nrho_stationkeeping/
+examples/output/halo_families/

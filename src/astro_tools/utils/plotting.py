@@ -27,6 +27,7 @@ lagrangePointMarker : x marker plus a direct label for a Lagrange point
 withAlpha    : hex color with transparency
 circlePoints : points on a circle
 arrow        : arrow annotation in data coordinates
+brouckeDiagram : Broucke stability diagram background (bifurcation lines, complex-quadruplet parabola, stable region)
 """
 
 import importlib.util
@@ -35,6 +36,8 @@ from pathlib import Path
 import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
+
+from ..cr3bp_utils.stm import brouckeLine, brouckeParabola
 
 
 def makeSphere(x, y, z, r, resolution=20):
@@ -765,3 +768,81 @@ def withAlpha(hex_color: str, alpha: float) -> str:
     """Return an "rgba(...)" string of a "#rrggbb" color with transparency alpha."""
     h = hex_color.lstrip("#")
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
+
+
+BROUCKE_LABELS = {1: "λ = 1 (tangent)", 2: "λ = -1 (period doubling)", 3: "period tripling", 4: "period quadrupling"}
+
+
+def brouckeDiagram(
+    fig: go.Figure, row: int, col: int, alpha_range, beta_range, ks=(1, 2, 3, 4), transform=None, showlegend=True
+):
+    """
+    Draw the Broucke stability diagram background into a subplot: the period-k bifurcation lines, the
+    complex-quadruplet parabola, and the shaded region where the orbit is linearly stable
+
+    Families are then drawn on top as (alpha, beta) curves from stm.brouckeStability. A family crossing a line has a
+    pair of multipliers at exp(2 pi i / k) there (k = 1 is also where the family folds in energy).
+
+    Parameters
+    ----------
+    fig : go.Figure
+        Figure (made with make_subplots)
+    row, col : int
+        Subplot location
+    alpha_range, beta_range : tuple of float
+        Window in (alpha, beta); the axes are fixed to it, so families far outside do not rescale the plot
+    ks : sequence of int
+        Bifurcation lines to draw (1 tangent, 2 period doubling, 3 tripling, 4 quadrupling)
+    transform : callable, optional
+        Applied to both coordinates before plotting (e.g. np.arcsinh to compress a wide window); the ranges are given
+        untransformed, and data drawn on top must use the same transform
+    showlegend : bool
+        Show the background's legend entries (e.g. only for the first of several diagrams)
+
+    Returns
+    -------
+    None
+    """
+    f = (lambda v: v) if transform is None else transform
+    # dense near zero too, so the lines stay smooth on a compressed (e.g. asinh) scale
+    span = max(abs(alpha_range[0]), abs(alpha_range[1]))
+    near = np.geomspace(1.0e-3, span, 2000)
+    a = np.unique(np.r_[np.linspace(alpha_range[0], alpha_range[1], 2000), near, -near, 0.0])
+    a = a[(a >= alpha_range[0]) & (a <= alpha_range[1])]
+    styles = {1: "solid", 2: "longdash", 3: "dash", 4: "dot"}
+
+    def inside(b):
+        return np.where((b >= beta_range[0]) & (b <= beta_range[1]), b, np.nan)
+
+    # stable region: both pairs real in (-2, 2), between the k = 1 and k = 2 lines and below the parabola
+    a_s = np.linspace(max(-4.0, alpha_range[0]), min(4.0, alpha_range[1]), 400)
+    low = np.maximum(brouckeLine(a_s, 1), brouckeLine(a_s, 2))
+    high = brouckeParabola(a_s)
+    fig.add_trace(
+        go.Scatter(
+            x=f(np.r_[a_s, a_s[::-1]]), y=f(np.r_[low, high[::-1]]), fill="toself", mode="lines",
+            line={"width": 0}, fillcolor=withAlpha(MUTED, 0.14), name="linearly stable", hoverinfo="skip",
+            showlegend=showlegend, legendgroup="broucke stable",
+        ),
+        row=row, col=col,
+    )  # fmt: skip
+    fig.add_trace(
+        go.Scatter(
+            x=f(a), y=f(inside(brouckeParabola(a))), mode="lines", name="complex quadruplet boundary",
+            line={"color": MUTED, "width": 1.5, "dash": "dashdot"}, hoverinfo="skip", showlegend=showlegend,
+            legendgroup="broucke parabola",
+        ),
+        row=row, col=col,
+    )  # fmt: skip
+    for k in ks:
+        fig.add_trace(
+            go.Scatter(
+                x=f(a), y=f(inside(brouckeLine(a, k))), mode="lines", name=BROUCKE_LABELS.get(k, f"period {k}"),
+                line={"color": TEXT if k <= 2 else MUTED, "width": 1.5 if k <= 2 else 1.2,
+                      "dash": styles.get(k, "dot")},
+                hoverinfo="skip", showlegend=showlegend, legendgroup=f"broucke {k}",
+            ),
+            row=row, col=col,
+        )  # fmt: skip
+    fig.update_xaxes(range=[f(alpha_range[0]), f(alpha_range[1])], title_text="α", row=row, col=col)
+    fig.update_yaxes(range=[f(beta_range[0]), f(beta_range[1])], title_text="β", row=row, col=col)

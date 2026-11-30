@@ -10,8 +10,10 @@ constraints          : position and distance constraints, and model-agnostic bou
                        flight path angle, distance to a moving body, inclination)
 objectives           : delta-v, mass, power, and momentum objectives
 control_laws         : low-thrust control laws
-stm                  : state transition matrix computation and analysis (monodromy stability)
+stm                  : state transition matrix computation and analysis (monodromy stability, Broucke stability)
 lyapunov             : planar Lyapunov orbits (linear guess, corrector, family continuation, energy targeting)
+continuation         : families of symmetric periodic orbits (pseudo-arclength continuation, bifurcation location,
+                       branch switching)
 manifolds            : stable/unstable manifolds of periodic orbits, ManifoldBranch
 propagation          : accurate event states for any ODE (plane crossings, apses, radius crossings)
 multiple_shooting    : multiple shooting corrector for any ODE (e.g. a periodic orbit carried into an ephemeris
