@@ -17,11 +17,11 @@ src/astro_tools/
   astro.py                  # scipy-only core: CelestialObject class, CR3BP ODEs, Lagrange points, Jacobi constant,
                             # differential correctors (solveLyapunov, solveHalo), continuation methods
   two_body.py               # numpy-only Keplerian tools (keplerPropagate, timeToRadius, circularVelocityJ2,
-                            # vInfinityVectors, bPlane, flyby geometry)
+                            # insertionDeltaV, vInfinityVectors, bPlane, flyby geometry)
   frames.py                 # numpy-only CR3BP rotating <-> inertial and CR3BP <-> ephemeris frame transformations,
-                            # mirrorTrajectory
+                            # cr3bpToCr3bp (patched three-body), apsisState, mirrorTrajectory
   models/                   # ASSET ODE models
-    cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes)
+    cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes; CR3BP.from_gm)
     bcr4bp.py               # Bicircular Restricted 4-Body Problem (Sun perturbation)
     cr3bp_lt.py             # CR3BP with low-thrust (mass + control variables)
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
@@ -29,14 +29,24 @@ src/astro_tools/
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
     ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms; from_spice,
                             # unit/epoch conversions, body states, CR3BP <-> ephemeris trajectory mapping
+                            # (model centered on either primary), rotating_axes_positions
   cr3bp_utils/              # ASSET building blocks and computations
-    stm.py                  # State Transition Matrix computation (serial & parallel), monodromyStability
+    stm.py                  # State Transition Matrix computation (serial & parallel), monodromyStability,
+                            # brouckeStability, brouckeTest, brouckeLine, brouckeParabola
     lyapunov.py             # Planar Lyapunov orbits: linear guess, corrector, continuation, Jacobi targeting
-    manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch, plane crossings)
+    continuation.py         # Symmetric periodic orbit families: correctSymmetric, familyMember, familyTangent,
+                            # continueFamily (pseudo-arclength), refineFamily (bifurcations, folds, resonances)
+    manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch)
+    propagation.py          # Accurate event states for any ODE: plane crossings, apses, radius crossings,
+                            # solveApsisRadius (one-parameter shooting to an apsis radius)
+    multiple_shooting.py    # multipleShooting (minimum-norm Newton, free epochs, any ODE), periodicOrbitNodes,
+                            # shootingDefects, shootingTrajectory
+    stationkeeping.py       # minimumNormManeuvers (many states at once, shared Jacobian), finiteDifferenceJacobian,
+                            # gatesExecutionError
     connections.py          # Heteroclinic connections: cut intersections + Newton refinement (findConnections),
                             # connectionTrajectory
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
-    solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization
+    solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization (optional fixed period)
     constraints.py          # ASSET constraints (position matching, keep-out zones, and model-agnostic radius,
                             # apsis, flight path angle, moving-body, and inclination boundary conditions)
     objectives.py           # ASSET objective functions (delta-V minimization, low-thrust optimal)
@@ -46,11 +56,12 @@ src/astro_tools/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
                             # distanceToPolyline,
                             # osculating elements, JPL 3-Body API client (Jpl3BodyData)
-    plotting.py             # Plotly trajectory/Poincare plotting, savers, and the shared figure style
+    plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, brouckeDiagram
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # highAccuracyIntegrator (DOPRI87, any ODE), Jet parallel job wrappers
     spice.py                # SPICE kernel download/loading (never on import), TDB Julian dates, ephemeris states,
-                            # bodyPole
+                            # bodyPole, synodicAngle, epochOfSynodicAngle
+    report.py               # printStage, tableToMarkdown (shared by the example drivers)
   data/
     periodicLagrangeOrbits.csv  # Package data, read via importlib.resources
 
@@ -58,6 +69,9 @@ examples/
   solve_nrho_cr3bp.py      # NRHO solver example
   lunar_free_return/        # Free return: patched conics -> CR3BP -> DE440 ephemeris (run.py driver)
   heteroclinic_lyapunov/    # L1 -> L2 Lyapunov heteroclinic connection, Earth-Moon CR3BP (run.py driver)
+  ballistic_lunar_transfer/ # Low-energy transfer to the Moon using the Sun: patched CR3BPs -> BCR4BP -> DE440
+  nrho_stationkeeping/      # 9:2 NRHO: CR3BP -> DE440 baseline by multiple shooting -> orbit maintenance Monte Carlo
+  halo_families/            # L1/L2 Lyapunov -> halo bifurcations -> NRHOs; stability index and Broucke diagram
   data/Orbits/              # Pickle output from the NRHO example
   data/kernels/             # SPICE kernels downloaded on demand (gitignored)
 ```
@@ -91,11 +105,14 @@ Examples import the installed package, so they run from any directory. The NRHO 
 python examples/solve_nrho_cr3bp.py
 python examples/lunar_free_return/run.py   # downloads ~33 MB of NAIF kernels on the first run
 python examples/heteroclinic_lyapunov/run.py
+python examples/ballistic_lunar_transfer/run.py   # ~2.5 min
+python examples/nrho_stationkeeping/run.py   # ~5 min
+python examples/halo_families/run.py   # ~20 s
 ```
 
 Examples are built on the package: an example keeps only its mission-specific design (constants, problem assembly, studies, figures), and anything reusable goes into the package and is imported. Check the package before writing a helper in an example.
 
-ASSET pitfalls: `asset_asrl.Astro.propagate_cartesian` is wrong for hyperbolas and highly eccentric ellipses, so use `two_body.keplerPropagate` instead. ASSET's `NBody` model leaves fictitious accelerations from bodies it does not include, so use `models.ephemeris.EphemerisNBody` instead. ASSET integrator event states are interpolated: positions are accurate but velocities are not (Jacobi constant errors up to ~1e-6), so re-integrate to the event time (`cr3bp_utils.manifolds.propagateToPlane` does this). With Earth J2, measure departure delta-V from `two_body.circularVelocityJ2`, not the Keplerian circular speed.
+ASSET pitfalls: `asset_asrl.Astro.propagate_cartesian` is wrong for hyperbolas and highly eccentric ellipses, so use `two_body.keplerPropagate` instead. ASSET's `NBody` model leaves fictitious accelerations from bodies it does not include, so use `models.ephemeris.EphemerisNBody` instead. ASSET integrator event states are interpolated: positions are accurate but velocities are not (Jacobi constant errors up to ~1e-6), so re-integrate to the event time (the `cr3bp_utils.propagation` functions do this). When only event states are needed, use `integrate_parallel` with events rather than `integrate_dense_parallel`, which stores every step. With Earth J2, measure departure delta-V from `two_body.circularVelocityJ2`, not the Keplerian circular speed.
 
 Import with absolute package paths (e.g., `from astro_tools.models.cr3bp import CR3BP`). Inside the package, relative imports are fine (e.g., `cr3bp_utils/manifolds.py` uses `from ..utils.general import M_TO_KM`). Do not modify `sys.path` in examples. Read package data with `importlib.resources.files("astro_tools")`.
 

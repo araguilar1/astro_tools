@@ -88,28 +88,39 @@ src/astro_tools/
                             #   differential correctors (solveLyapunov, solveHalo), continuation methods
   two_body.py               # numpy-only Keplerian tools: universal-variable propagation, radius crossings,
                             #   J2 circular speed, v-infinity vectors, flyby turn angle, B-plane, sphere of
-                            #   influence, Hohmann transfer
+                            #   influence, Hohmann transfer, orbit insertion delta-V
   frames.py                 # numpy-only CR3BP rotating <-> inertial, and CR3BP <-> ephemeris (instantaneous
-                            #   Earth-Moon frame) transformations, CR3BP mirror symmetry
+                            #   Earth-Moon frame) transformations, CR3BP <-> CR3BP (patched three-body),
+                            #   apsis states, CR3BP mirror symmetry
 
   models/                   # ASSET ODE models
-    cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes)
+    cr3bp.py                # CR3BP ODE (CR3BPFrame, CR3BP classes; CR3BP.from_gm)
     bcr4bp.py               # Bicircular Restricted 4-Body Problem (Sun perturbation)
     cr3bp_lt.py             # CR3BP with low-thrust (mass + control variables)
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
     ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms, built from SPICE;
-                            #   unit/epoch conversions and CR3BP <-> ephemeris trajectory mapping
+                            #   unit/epoch conversions, CR3BP <-> ephemeris trajectory mapping (Earth- or
+                            #   Moon-centered), rotating views
 
   cr3bp_utils/              # ASSET building blocks and computations
-    stm.py                  # State Transition Matrix computation (serial & parallel), monodromy stability
+    stm.py                  # State Transition Matrix computation (serial & parallel), monodromy stability,
+                            #   Broucke stability (alpha, beta, bifurcation tests and boundary lines)
     lyapunov.py             # Planar Lyapunov orbits: linear guess, corrector, continuation, Jacobi targeting
-    manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch, plane crossings)
+    continuation.py         # Families of symmetric periodic orbits: pseudo-arclength continuation, bifurcation
+                            #   location, branch switching (Lyapunov, halo, ... in any ODE)
+    manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch)
+    propagation.py          # Accurate event states for any ODE (plane crossings, apses, radius crossings),
+                            #   one-parameter shooting to an apsis radius
+    multiple_shooting.py    # Multiple shooting corrector for any ODE (minimum-norm Newton, free epochs), seeded
+                            #   with patch points along many revolutions of a periodic orbit
+    stationkeeping.py       # Station-keeping building blocks: minimum-norm targeted maneuvers for many states,
+                            #   finite difference Jacobian, Gates execution errors
     connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement,
                             #   full connection trajectories
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
-    solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization
+    solve_periodic_orbit.py # Generic periodic orbit solver using ASSET phase optimization (optional fixed period)
     constraints.py          # ASSET equality/inequality constraints (position matching, keep-out zones) and
                             #   model-agnostic boundary conditions (radius, apsis, flight path angle,
                             #   distance to a moving body, inclination)
@@ -121,10 +132,13 @@ src/astro_tools/
     general.py              # Unit conversions, constants (EARTH_MOON_CR3BP_*), KDTree proximity search,
                             #   point-to-curve distance (distanceToPolyline),
                             #   osculating elements, JPL 3-Body API client (Jpl3BodyData)
-    plotting.py             # Plotly trajectory/Poincare plotting, savers, and the shared figure style
+    plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, and the
+                            #   Broucke stability diagram background
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # High-accuracy DOPRI87 integrator for any ODE, Jet parallel job wrappers
-    spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states, body poles
+    spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states, body poles,
+                            #   synodic angles (e.g. the Sun in the Earth-Moon frame)
+    report.py               # Console stage banners and Markdown tables for scripts and examples
 
   data/
     periodicLagrangeOrbits.csv  # Packaged periodic orbit table (read by astro.periodicOrbitDf)
@@ -133,6 +147,9 @@ examples/
   solve_nrho_cr3bp.py      # NRHO solver example
   lunar_free_return/        # Lunar free return: patched conics -> CR3BP -> DE440 ephemeris (run.py)
   heteroclinic_lyapunov/    # L1 -> L2 Lyapunov heteroclinic connection in the Earth-Moon CR3BP (run.py)
+  ballistic_lunar_transfer/ # Ballistic lunar transfer: patched CR3BPs -> BCR4BP -> DE440 ephemeris (run.py)
+  nrho_stationkeeping/      # 9:2 NRHO in DE440 by multiple shooting, plus a year of orbit maintenance (run.py)
+  halo_families/            # L1/L2 Lyapunov -> halo bifurcations -> NRHOs, Broucke stability diagram (run.py)
   data/Orbits/              # Pickle output from the NRHO example
   data/kernels/             # SPICE kernels, downloaded on first use (gitignored)
   output/                   # Example figures (gitignored)
@@ -479,10 +496,12 @@ This library includes working example scripts that demonstrate key capabilities:
 
 `examples/solve_nrho_cr3bp.py` solves two Earth-Moon NRHOs (9:2 and 4:1 L2 Southern) using ASSET-based periodic orbit solver. Initial conditions are taken from Dr. Emily Zimovan-Spreen's PhD dissertation. The script:
 1. Defines the Earth-Moon CR3BP system
-2. Sets up initial guesses from literature
-3. Applies differential correction with ASSET optimizer
-4. Validates results against published Jacobi constant and period values
-5. Saves converged trajectories to pickle files
+2. Solves each orbit as the half orbit from apolune to perilune, with perpendicular x-z plane crossings at both ends
+   and the apolune x fixed to the published value (a unique solution: an NRHO family is one-parameter)
+3. Integrates the full orbit at high accuracy and checks that it closes after one period (~1e-10 or better)
+4. Validates results against the published Jacobi constant and non-dimensional period (the periods in days differ by
+   ~0.5% because the dissertation uses a different time unit)
+5. Saves one period of each orbit to pickle files
 
 ### Lunar Free Return: From Patched Conics to Ephemeris
 
@@ -529,6 +548,79 @@ the same energy along its stable manifold, passing below the Moon.
 It runs in well under a minute (plus PNG export time) and writes six figures and a `summary.md` to
 `examples/output/heteroclinic_lyapunov/`.
 
+### Ballistic Lunar Transfer: Using the Sun to Reach the Moon
+
+`examples/ballistic_lunar_transfer/run.py` designs a low-energy transfer to the Moon. One tangential burn from a
+185 km parking orbit sends the spacecraft about 1.37 million km out, where the Sun's tidal pull raises the perigee to
+the Moon's distance over about three months. It arrives at a 100 km lunar periapsis with C3 = 0 relative to the Moon,
+so lunar orbit insertion into a 100 km circular orbit costs 677 m/s instead of 817 m/s for the minimum-energy direct
+transfer. That is about 82 m/s less in total (the TLI costs ~59 m/s more), for ~85 days of flight instead of ~5.
+
+Every level solves the same problem by backward shooting from the lunar arrival (`shooting.py`): the arrival angle is
+solved so that the first perigee is the parking orbit (`cr3bp_utils.propagation.solveApsisRadius`). The transfer is
+too sensitive to correct a lower-fidelity design, so each level re-solves it from the previous level's design.
+
+1. **Patched CR3BPs** (`patched_cr3bp.py`): the Earth-Moon CR3BP near the Moon and the Sun-Earth CR3BP beyond two lunar
+   distances, switched by an exact change of frame (`frames.cr3bpToCr3bp`). A full scan over the Sun angle and the
+   arrival angle maps the transfer families.
+2. **BCR4BP** (`bcr4bp_stage.py`): the Sun, Earth, and Moon act everywhere (`models.bcr4bp.BCR4BP`).
+3. **Ephemeris** (`ephemeris_stage.py`): DE440 Earth + Moon + Sun (`models.ephemeris.EphemerisNBody`), at the arrival
+   epoch whose real Sun angle matches the BCR4BP design (`utils.spice.epochOfSynodicAngle`).
+4. **Operational design**: a 28.5 deg parking orbit (due-east launch from KSC). The solar tide rotates the orbit plane
+   by tens of degrees near apogee, so the natural parking orbit inclination is set by the season. The arrival month
+   is chosen from the next year's, and the lunar arrival orbit is tilted to trim it exactly.
+
+Apollo-style direct transfers to the same lunar orbit are solved the same way for comparison: a sweep of arrival
+v-infinity down to the end of the direct family (bisected, at ~817 m/s), which is the minimum-energy direct transfer. Every solution is re-integrated at a tighter tolerance and checked for impacts, and each lower-fidelity
+departure is flown uncorrected in the next model. It runs in about 2.5 minutes and writes four figures and a `summary.md`
+to `examples/output/ballistic_lunar_transfer/`. It uses the NAIF kernels of the free return example.
+
+### NRHO Station Keeping: Gateway's Orbit in the Ephemeris Model
+
+`examples/nrho_stationkeeping/run.py` carries the 9:2 L2 southern NRHO (Gateway's orbit) from the CR3BP into the DE440
+ephemeris model and keeps a spacecraft on it for a year.
+
+1. **CR3BP** (`baseline.py`): the half orbit from apolune to perilune, with its period fixed to 2/9 of a synodic month
+   (`solvePeriodic(..., period=...)`), and its monodromy stability (largest eigenvalue ~2.2 per revolution).
+2. **Ephemeris baseline**: the CR3BP orbit repeated 70 times and mapped into a Moon-centered J2000 model with the Earth
+   and Sun (`EphemerisNBody.from_cr3bp` with the Moon as the central body), then made continuous by multiple shooting
+   (`cr3bp_utils.multiple_shooting.multipleShooting`, 211 patch points with free epochs, about 4 s). Its perilune
+   radius (3,230 to 3,546 km, mean 3,364 km) and apolune radius (70,000 to 72,000 km) match the published Gateway
+   baseline, and its mean period is the 9:2 resonance.
+3. **Orbit maintenance** (`orbit_maintenance.py`): a 100-trial Monte Carlo of x-axis crossing control, mirroring the
+   Gateway study of Davis et al. (2020): one maneuver at each apolune targets the Earth-Moon rotating x-velocity at the
+   perilune 6.5 revolutions downstream, and maneuvers under 3 cm/s are waived. The trials run in lockstep: each
+   revolution, every trial's maneuver is targeted at once (`cr3bp_utils.stationkeeping.minimumNormManeuvers` with a
+   shared Jacobian) and executed with Gates-model errors (`gatesExecutionError`).
+
+With navigation (1 km, 1 cm/s), execution, and momentum desaturation errors (3-sigma, the published levels), the mean
+annual cost is about 0.92 m/s (0.65 to 1.22 m/s), against 0.9 m/s published for the same policy and errors (their truth
+model also has lunar gravity harmonics and SRP mismodeling). The same initial errors without maintenance leave the
+orbit within 5 to 13 revolutions. It runs in about 5 minutes and writes three figures and a `summary.md` to
+`examples/output/nrho_stationkeeping/`. It uses the NAIF kernels of the free return example.
+
+### Halo Families and Bifurcations, with a Broucke Stability Diagram
+
+`examples/halo_families/run.py` builds the Earth-Moon L1 and L2 halo families from their Lyapunov families, in the
+units of the bundled orbit table (`astro.periodicOrbitDf`) so every result can be checked against it.
+
+1. **Lyapunov families**: pseudo-arclength continuation of the planar orbits
+   (`cr3bp_utils.continuation.continueFamily`), seeded by `lyapunov.lyapunovLinearGuess` and `correctLyapunov`.
+2. **Out-of-plane bifurcations**: the halo and axial bifurcations, where the out-of-plane multipliers pass through 1,
+   located with `refineFamily` (C = 3.17435 and 3.02139 at L1, 3.15212 and 3.01377 at L2, all within 5e-5 of the
+   table).
+3. **Halo families**: a branch switch onto the southern halo family at each halo bifurcation, continued through the
+   NRHO region until the orbits graze the Moon. The 9:2 and 4:1 NRHOs are located on the L2 family by their
+   published periods and match the published Jacobi constants to the last digit (3.04719 and 3.03476).
+4. **Stability**: stability indices against the Jacobi constant, and the Broucke stability diagram
+   (`stm.brouckeStability`, `utils.plotting.brouckeDiagram`), with every crossing of a bifurcation line located and
+   classified along all four families (folds of the family, period doubling such as the L2 butterfly bifurcation at
+   C = 3.05802, and period-tripling and quadrupling candidates).
+
+Every tabulated member of these families is corrected to the nearest computed orbit and agrees with the table to its
+4-decimal precision. It runs in under 20 seconds and writes three figures and a `summary.md` to
+`examples/output/halo_families/`.
+
 ### Running Examples
 
 ```bash
@@ -536,6 +628,9 @@ pip install -e ".[examples]"
 python examples/solve_nrho_cr3bp.py
 python examples/lunar_free_return/run.py
 python examples/heteroclinic_lyapunov/run.py
+python examples/ballistic_lunar_transfer/run.py
+python examples/nrho_stationkeeping/run.py
+python examples/halo_families/run.py
 ```
 
 Examples import the installed `astro_tools` package, so they can be run from any directory. The NRHO example writes
