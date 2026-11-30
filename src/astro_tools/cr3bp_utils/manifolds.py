@@ -10,8 +10,8 @@ getManifoldsDr                   : returns manifolds computed by perturbing posi
 getManifoldInitialConditionsDrDv : returns manifold initial conditions computed by
                                    perturbing position and velocity along eigenvector
 getManifoldInitialConditionsDr   : returns manifold initial conditions computed by perturbing position along eigenvector
-planeEvent                       : ASSET event for a position coordinate reaching a value (a hyperplane section)
-propagateToPlane                 : accurate first crossings of a hyperplane for many initial states (parallel)
+planeEvent                       : re-exported from propagation (hyperplane section event)
+propagateToPlane                 : re-exported from propagation (accurate first crossings of a hyperplane)
 
 Classes
 -------
@@ -19,11 +19,11 @@ ManifoldBranch : one branch of a periodic orbit's stable or unstable manifold, p
 """
 
 import numpy as np
-from asset_asrl.VectorFunctions import Arguments as Args
 
 from ..astro import jacobi
 from ..utils.asset import highAccuracyIntegrator
 from ..utils.general import M_TO_KM
+from .propagation import planeEvent, propagateToPlane  # noqa: F401  (re-exported)
 from .stm import computeStableUnstableEigenvectors, computeStmParallel
 
 
@@ -319,80 +319,6 @@ def getManifoldInitialConditionsDr(
     ts = [ic[6] + dt for ic in ics]
 
     return ics, ts
-
-
-def planeEvent(index, value):
-    """
-    ASSET event for a position coordinate reaching a value
-
-    Parameters
-    ----------
-    index : int
-        Position index (0 = x, 1 = y, 2 = z)
-    value : float
-        Plane location (non-dimensional)
-
-    Returns
-    -------
-    event : asset_asrl.VectorFunctions.ScalarFunction
-        state[index] - value
-    """
-    return Args(7)[index] - value
-
-
-def propagateToPlane(integrator, states, t_max, index, value, stop_events=(), nthreads=8):
-    """
-    First crossings of the plane state[index] = value, accurate to the integrator tolerance
-
-    ASSET event states are interpolated: their positions are accurate, but their velocities are not (Jacobi constant
-    errors up to ~1e-6). Each crossing is therefore re-integrated to the event time and polished with two Newton
-    steps on the crossing time.
-
-    Parameters
-    ----------
-    integrator : ASSET integrator
-        Integrator of the ODE (see utils.asset.highAccuracyIntegrator)
-    states : list of np.ndarray, shape (7,)
-        Initial states (time in the last element)
-    t_max : float
-        Signed propagation time limit (negative to propagate backward)
-    index : int
-        Position index of the plane (0 = x, 1 = y, 2 = z)
-    value : float
-        Plane location
-    stop_events : sequence of asset_asrl.VectorFunctions.ScalarFunction, optional
-        Other events that end a propagation without a crossing (e.g. escape through the other neck)
-    nthreads : int
-        Number of threads
-
-    Returns
-    -------
-    crossings : list of np.ndarray or None
-        Crossing state for each initial state, or None if a stop event or t_max came first
-    """
-    events = [(planeEvent(index, value), 0, 1)] + [(e, 0, 1) for e in stop_events]
-    states = [np.asarray(s, dtype=float) for s in states]
-    tfs = np.array([s[6] + t_max for s in states])
-    results = integrator.integrate_dense_parallel(states, tfs, events, nthreads)
-
-    first = []
-    for s, (_, locs) in zip(states, results, strict=True):
-        times = [abs(np.array(loc[0])[6] - s[6]) if len(loc) else np.inf for loc in locs]
-        first.append(float(np.array(locs[0][0])[6]) if len(locs[0]) and np.argmin(times) == 0 else None)
-
-    hit = [i for i, t in enumerate(first) if t is not None]
-    crossings = [None] * len(states)
-    if not hit:
-        return crossings
-    ics = [states[i] for i in hit]
-    t_cross = np.array([first[i] for i in hit])
-    for _ in range(2):
-        xs = np.array(integrator.integrate_parallel(ics, t_cross, nthreads))
-        t_cross = t_cross - (xs[:, index] - value) / xs[:, index + 3]
-    xs = integrator.integrate_parallel(ics, t_cross, nthreads)
-    for i, x in zip(hit, xs, strict=True):
-        crossings[i] = np.array(x)
-    return crossings
 
 
 class ManifoldBranch:

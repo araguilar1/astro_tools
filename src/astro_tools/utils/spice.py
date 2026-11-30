@@ -15,6 +15,8 @@ jdToEt            : convert a TDB Julian date to ephemeris time (seconds past J2
 jdToUtc           : convert a TDB Julian date to a UTC calendar string
 getEphemerisState : state of a target body relative to an observer at one or more TDB Julian dates (m, m/s)
 bodyPole          : unit vector of a body's true rotation pole (IAU_<BODY> frame z-axis) at a TDB Julian date
+synodicAngle      : angle of a body in the instantaneous P1-P2 rotating frame (e.g. the Sun in the Earth-Moon frame)
+epochOfSynodicAngle : epoch near a guess at which a body's synodic angle takes a value
 """
 
 from pathlib import Path
@@ -22,6 +24,8 @@ from pathlib import Path
 import numpy as np
 import requests
 import spiceypy as sp
+
+from ..frames import instantaneousRotatingFrame
 
 NAIF_GENERIC_KERNELS_URL = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels"
 
@@ -207,3 +211,81 @@ def bodyPole(body, jd, frame="J2000"):
         z-axis of IAU_<body> expressed in frame, e.g. to measure orbit inclinations about the true equator
     """
     return np.array(sp.pxform(f"IAU_{body.upper()}", frame, float(jdToEt(jd))))[:, 2]
+
+
+def synodicAngle(target, jd, p1="EARTH", p2="MOON", observer=None, frame="J2000"):
+    """
+    Angle of a body in the instantaneous P1-P2 rotating frame (x from P1 to P2, z along P2's orbital momentum)
+
+    This is the ephemeris counterpart of a bicircular model's phase angle, e.g. the Sun angle of models.bcr4bp.BCR4BP
+    for target "SUN" in the Earth-Moon frame. The direction is projected onto the P1-P2 orbital plane.
+
+    Parameters
+    ----------
+    target : str
+        SPICE name of the body, e.g. "SUN"
+    jd : float or array_like
+        TDB Julian date(s)
+    p1, p2 : str
+        SPICE names of the primaries
+    observer : str, optional
+        Origin of the direction (default p1; e.g. "EARTH BARYCENTER" for a bicircular model whose fourth body orbits
+        the P1-P2 barycenter, a difference of ~0.002 deg for the Sun)
+    frame : str
+        Inertial SPICE frame
+
+    Returns
+    -------
+    angle : float or np.ndarray
+        Angle(s) in (-pi, pi]
+    """
+    jd_arr = np.atleast_1d(np.asarray(jd, dtype=float))
+    p2_state = np.atleast_2d(getEphemerisState(p2, jd_arr, observer=p1, frame=frame))
+    target_pos = np.atleast_2d(getEphemerisState(target, jd_arr, observer=observer or p1, frame=frame))[:, 0:3]
+    angles = np.empty(len(jd_arr))
+    for i, (xs, rt) in enumerate(zip(p2_state, target_pos, strict=True)):
+        d = instantaneousRotatingFrame(xs[0:3], xs[3:6])[0].T @ rt
+        angles[i] = np.arctan2(d[1], d[0])
+    return angles[0] if np.ndim(jd) == 0 else angles
+
+
+def epochOfSynodicAngle(target, angle, jd_guess, p1="EARTH", p2="MOON", observer=None, tol=1.0e-9, max_iter=30):
+    """
+    Epoch near a guess at which a body's synodic angle (see synodicAngle) takes a value
+
+    Newton iteration on the wrapped angle difference, with a finite difference rate. It converges to the solution
+    nearest the guess in angle, within about half a synodic period (14.8 d for the Sun in the Earth-Moon frame).
+
+    Parameters
+    ----------
+    target : str
+        SPICE name of the body
+    angle : float
+        Target angle (rad)
+    jd_guess : float
+        TDB Julian date guess
+    p1, p2, observer : str
+        See synodicAngle
+    tol : float
+        Tolerance on the angle (rad). The default, 1e-9 rad, is ~0.4 ms for the Sun in the Earth-Moon frame, near the
+        resolution of a Julian date (~40 us)
+    max_iter : int
+        Maximum number of iterations
+
+    Returns
+    -------
+    jd : float
+        TDB Julian date
+    """
+
+    def residual(jd):
+        return (synodicAngle(target, jd, p1, p2, observer) - angle + np.pi) % (2.0 * np.pi) - np.pi
+
+    jd, h = float(jd_guess), 1.0e-3
+    for _ in range(max_iter):
+        f = residual(jd)
+        if abs(f) < tol:
+            return jd
+        rate = (residual(jd + h) - residual(jd - h)) / (2.0 * h)
+        jd -= f / rate
+    raise RuntimeError(f"epochOfSynodicAngle did not converge (residual {f:.2e} rad)")

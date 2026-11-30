@@ -55,18 +55,7 @@ from system import (
 )
 
 from astro_tools.frames import mirrorTrajectory
-
-
-def toMarkdown(table):
-    """Render a PrettyTable as a GitHub-flavored Markdown table."""
-    lines = ["| " + " | ".join(table.field_names) + " |", "|" + "---|" * len(table.field_names)]
-    lines += ["| " + " | ".join(str(v) for v in row) + " |" for row in table.rows]
-    return "\n".join(lines)
-
-
-def stage(name):
-    """Print a stage banner."""
-    print(f"\n{'=' * 100}\n{name}\n{'=' * 100}")
+from astro_tools.utils.report import printStage, tableToMarkdown
 
 
 def main():
@@ -83,7 +72,7 @@ def main():
     )
 
     # -------------------------------------------------------------- Step 1
-    stage(f"Step 1: L1 and L2 Lyapunov orbits at C = {JACOBI}")
+    printStage(f"Step 1: L1 and L2 Lyapunov orbits at C = {JACOBI}")
     orbits = design.solveOrbits(JACOBI, FAMILY_JACOBI_MIN)
     t_orbits = PrettyTable()
     t_orbits.field_names = [
@@ -117,7 +106,7 @@ def main():
     print(", ".join(f"{n}: {o['lambda_max'] * o['lambda_min'] - 1:+.1e}" for n, o in orbits.items()))
 
     # -------------------------------------------------------------- Step 2
-    stage(f"Step 2: interior manifold branches ({STEP_OFF_KM:.0f} km step-off) to the section x = 1 - mu, y < 0")
+    printStage(f"Step 2: interior manifold branches ({STEP_OFF_KM:.0f} km step-off) to the section x = 1 - mu, y < 0")
     branches = design.interiorBranches(orbits, JACOBI)
     cuts = design.sectionCuts(branches)
     for key, name in (("unstable", "W^u(L1)"), ("stable", "W^s(L2)")):
@@ -130,7 +119,7 @@ def main():
         )
 
     # -------------------------------------------------------------- Step 3
-    stage("Step 3: Poincare section intersections, and an energy sweep of the first cuts")
+    printStage("Step 3: Poincare section intersections, and an energy sweep of the first cuts")
     sweep = design.energySweep(SWEEP_JACOBI)
     t_sweep = PrettyTable()
     t_sweep.field_names = ["Jacobi C", "Intersections of the first cuts"]
@@ -139,7 +128,7 @@ def main():
     print(t_sweep)
 
     # -------------------------------------------------------------- Step 4
-    stage("Step 4: Newton refinement on the two step-off phases")
+    printStage("Step 4: Newton refinement on the two step-off phases")
     connections = design.solveConnections(branches, cuts)
     if len(connections) == 0:
         raise RuntimeError("No heteroclinic connection found at the design energy")
@@ -183,7 +172,7 @@ def main():
     )
 
     # -------------------------------------------------------------- Step 5
-    stage("Step 5: verification")
+    printStage("Step 5: verification")
     verification = {c["label"]: design.verifyAsymptotics(c, orbits, branches) for c in connections}
     t_ver = PrettyTable()
     t_ver.field_names = [
@@ -262,23 +251,23 @@ def main():
         "",
         "## Lyapunov orbits",
         "",
-        toMarkdown(t_orbits),
+        tableToMarkdown(t_orbits),
         "",
         "## First-cut intersections vs. energy",
         "",
-        toMarkdown(t_sweep),
+        tableToMarkdown(t_sweep),
         "",
         "## Connections",
         "",
-        toMarkdown(t_conn),
+        tableToMarkdown(t_conn),
         "",
         "## Verification",
         "",
         ver_note,
         "",
-        toMarkdown(t_ver),
+        tableToMarkdown(t_ver),
         "",
-        toMarkdown(t_study),
+        tableToMarkdown(t_study),
         "",
         slope_note,
         "",

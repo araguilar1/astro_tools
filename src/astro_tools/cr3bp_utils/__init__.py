@@ -12,7 +12,8 @@ objectives           : delta-v, mass, power, and momentum objectives
 control_laws         : low-thrust control laws
 stm                  : state transition matrix computation and analysis (monodromy stability)
 lyapunov             : planar Lyapunov orbits (linear guess, corrector, family continuation, energy targeting)
-manifolds            : stable/unstable manifolds of periodic orbits, ManifoldBranch, accurate plane crossings
+manifolds            : stable/unstable manifolds of periodic orbits, ManifoldBranch
+propagation          : accurate event states for any ODE (plane crossings, apses, radius crossings)
 connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section, and the
                        full connection trajectories
 ftle                 : finite-time Lyapunov exponents

@@ -33,6 +33,7 @@ periapsisFromTurnAngle   : flyby periapsis radius that produces a given turn ang
 bPlane                   : B-plane targeting parameters (B.T, B.R) of a hyperbolic approach
 sphereOfInfluence        : Laplace sphere of influence radius
 hohmannTransfer          : Hohmann transfer delta-Vs and time of flight between circular orbits
+insertionDeltaV          : periapsis burn from an approach of given C3 into an orbit with the same periapsis
 """
 
 import numpy as np
@@ -709,3 +710,26 @@ def hohmannTransfer(r1, r2, mu):
     dv2 = abs(np.sqrt(mu / r2) - np.sqrt(mu * (2.0 / r2 - 1.0 / a_t)))
     tof = np.pi * np.sqrt(a_t**3 / mu)
     return dv1, dv2, tof
+
+
+def insertionDeltaV(c3, rp, mu, ecc=0.0):
+    """
+    Delta-V of a tangential burn at periapsis from an approach orbit into a captured orbit with the same periapsis
+
+    Parameters
+    ----------
+    c3 : float
+        Approach orbit's C3 = 2 x specific energy = v_inf^2 (negative for an already-bound approach)
+    rp : float
+        Periapsis radius
+    mu : float
+        Gravitational parameter
+    ecc : float
+        Eccentricity of the final orbit (0 for circular)
+
+    Returns
+    -------
+    dv : float
+        sqrt(c3 + 2 mu / rp) - sqrt(mu (1 + ecc) / rp)
+    """
+    return np.sqrt(c3 + 2.0 * mu / rp) - np.sqrt(mu * (1.0 + ecc) / rp)

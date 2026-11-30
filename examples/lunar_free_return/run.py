@@ -49,6 +49,7 @@ from mission import (
 from prettytable import PrettyTable
 
 from astro_tools import two_body as tb
+from astro_tools.utils.report import printStage, tableToMarkdown
 from astro_tools.utils.spice import furnishKernels, jdToUtc, utcToJd
 
 
@@ -66,18 +67,6 @@ def describeOutcome(out):
     return f"misses Earth, perigee altitude {out['return_perigee_alt'] / 1e3:,.0f} km"
 
 
-def toMarkdown(table):
-    """Render a PrettyTable as a GitHub-flavored Markdown table."""
-    lines = ["| " + " | ".join(table.field_names) + " |", "|" + "---|" * len(table.field_names)]
-    lines += ["| " + " | ".join(str(v) for v in row) + " |" for row in table.rows]
-    return "\n".join(lines)
-
-
-def stage(name):
-    """Print a stage banner."""
-    print(f"\n{'=' * 100}\n{name}\n{'=' * 100}")
-
-
 def main():
     """Run every fidelity level, print the comparison tables, and write the figures and summary."""
     t_start = time.perf_counter()
@@ -90,12 +79,12 @@ def main():
     )
 
     # -------------------------------------------------------------- Stage 1
-    stage("Stage 1: patched conics (planar, circular Moon orbit)")
+    printStage("Stage 1: patched conics (planar, circular Moon orbit)")
     pc = patched_conic.solve()
     pc_legs = patched_conic.sample(pc)
 
     # -------------------------------------------------------------- Stage 2
-    stage("Stage 2: planar CR3BP (ASSET collocation seeded by the patched conic)")
+    printStage("Stage 2: planar CR3BP (ASSET collocation seeded by the patched conic)")
     cr = cr3bp_stage.solve(pc, pc_legs, verbose=False)
     print(
         f"[CR3BP] converged = {cr['converged']}, dV_TLI = {cr['dv_tli']:.2f} m/s, "
@@ -126,7 +115,7 @@ def main():
     guess = None
     eph_uncorrected = None
     for i, (label, model_kw, solve_kw) in enumerate(variants):
-        stage(f"Stage {3 if i < 3 else 4}: {label}")
+        printStage(f"Stage {3 if i < 3 else 4}: {label}")
         model = ephemeris_stage.EphemerisModel(jd_tli, **model_kw)
         if guess is None:
             guess = ephemeris_stage.cr3bpToGuess(model, [cr["phase1"], cr["phase2"]])
@@ -193,7 +182,7 @@ def main():
                 f"{r['entry_speed']:.1f}",
             ]
         )
-    stage("Summary")
+    printStage("Summary")
     print(table)
     j2_note = "J2 models: TLI dV is measured from the local J2 circular speed at the TLI point " + ", ".join(
         f"({label}: v_circ = {res['v_circ']:.2f} m/s at {np.degrees(res['tli_latitude']):.2f} deg latitude, "
@@ -275,17 +264,17 @@ def main():
         f"{H_PERILUNE / 1e3:.0f} km, entry interface {H_ENTRY / 1e3:.2f} km at -6.5 deg. "
         f"TLI epoch {jdToUtc(jd_tli)} UTC (ephemeris models).",
         "",
-        toMarkdown(table),
+        tableToMarkdown(table),
         "",
         j2_note,
         "",
         "Lower-fidelity TLI states flown uncorrected in the next model:",
         "",
-        toMarkdown(misses),
+        tableToMarkdown(misses),
         "",
         "Verification (each solution integrated outward from its perilune state):",
         "",
-        toMarkdown(verif),
+        tableToMarkdown(verif),
         "",
     ]
     (OUTPUT_DIR / "summary.md").write_text("\n".join(md), encoding="utf-8")

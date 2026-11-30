@@ -10,5 +10,7 @@ general   : unit constants, CR3BP system constants, KDTree proximity search, poi
 plotting  : Plotly plotting helpers
 pickle_io : pickle read/write helpers
 asset     : ASSET helpers (high-accuracy integrator, Jet jobs)
-spice     : SPICE kernel download/loading, TDB Julian date conversions, ephemeris states, and body poles
+spice     : SPICE kernel download/loading, TDB Julian date conversions, ephemeris states, body poles, and
+            synodic angles
+report    : console stage banners and Markdown tables for scripts and examples
 """

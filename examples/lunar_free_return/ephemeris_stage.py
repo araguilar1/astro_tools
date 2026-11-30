@@ -40,7 +40,6 @@ from mission import (
     flightOutcome,
 )
 
-from astro_tools import frames
 from astro_tools import two_body as tb
 from astro_tools.cr3bp_utils.constraints import (
     apseCon,
@@ -52,7 +51,7 @@ from astro_tools.cr3bp_utils.constraints import (
 )
 from astro_tools.models.ephemeris import EphemerisNBody
 from astro_tools.utils.asset import highAccuracyIntegrator
-from astro_tools.utils.spice import bodyPole, getEphemerisState
+from astro_tools.utils.spice import bodyPole
 
 oc = ast.OptimalControl
 Args = ast.VectorFunctions.Arguments
@@ -281,9 +280,5 @@ def cr3bpTliToEphemeris(model, x_tli_rot):
     and only rotates them into the instantaneous Earth-Moon axes at the TLI epoch. Flying this state uncorrected
     shows how the CR3BP design misses in the real system.
     """
-    x_in = frames.cr3bpRotatingToInertial(np.asarray(x_tli_rot, dtype=float), 0.0, MU_CR3BP, center="P1")
-    xm = getEphemerisState("MOON", model.jd_tli)
-    C = frames.instantaneousRotatingFrame(xm[0:3], xm[3:6])[0]
-    r = C @ (x_in[0:3] * LD)
-    v = C @ (x_in[3:6] * LD / TSTAR_CR3BP)
-    return np.r_[r / model.lstar, v / model.vstar, model.t_tli]
+    x = np.r_[np.asarray(x_tli_rot, dtype=float)[0:6], 0.0]
+    return model.ode.from_cr3bp(x, MU_CR3BP, TSTAR_CR3BP, model.jd_tli, lstar=LD)[0]

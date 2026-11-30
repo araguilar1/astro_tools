@@ -15,13 +15,14 @@ which is exact for the chosen set of bodies.
 
 EphemerisNBody.from_spice builds the frame and the ODE in one call. The model also converts between model units, SI,
 and epochs, gives the perturbing bodies' states (as SPICE queries, or as ASSET interpolated functions of model time for
-use in constraints), and maps whole trajectories to and from a CR3BP through the instantaneous rotating frame (to seed
-ephemeris corrections with CR3BP solutions). The SI helpers assume the frame was built in SI units (m, m^3/s^2), the
-units getEphemerisState returns.
+use in constraints), maps whole trajectories to and from a CR3BP through the instantaneous rotating frame (to seed
+ephemeris corrections with CR3BP solutions, in a model centered on either primary), and expresses positions in the
+instantaneous axes of any body pair (e.g. the Earth-Moon or Sun-Earth rotating view of a trajectory). The SI helpers
+assume the frame was built in SI units (m, m^3/s^2), the units getEphemerisState returns.
 
 Classes
 -------
-EphemerisNBody : P1-centered N-body ODE built on an asset_asrl NBodyFrame (state [r, v, t], non-dimensional)
+EphemerisNBody : central-body-centered N-body ODE built on an asset_asrl NBodyFrame (state [r, v, t], non-dimensional)
 """
 
 import asset_asrl as ast
@@ -203,21 +204,30 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         table = self.Frame.GetSpiceBodyTable(name, self.table_points if n is None else n)
         return ast.OptimalControl.InterpFunction_6(table).vf()
 
-    def _check_secondary(self, secondary):
-        """Raise ValueError unless the secondary differs from the central body (CR3BP maps need a P1-centered model)."""
-        if secondary.upper() == self.central.upper():
-            raise ValueError(
-                f"CR3BP mapping needs a model centered on the CR3BP's P1, not on the secondary ({secondary})"
-            )
+    def _cr3bp_center(self, primary, secondary):
+        """CR3BP center name ("P1" or "P2") of the model's central body; ValueError if it is neither primary."""
+        central = self.central.upper()
+        if central == primary.upper():
+            return "P1"
+        if central == secondary.upper():
+            return "P2"
+        raise ValueError(f"CR3BP mapping needs a model centered on {primary} or {secondary}, not {self.central}")
 
-    def from_cr3bp(self, traj, mu, tstar, jd0, secondary="MOON"):
+    def from_cr3bp(self, traj, mu, tstar, jd0, secondary="MOON", lstar=None, primary="EARTH"):
         """
         Map a CR3BP trajectory into the model through the instantaneous (pulsating) rotating frame
 
         Each state is placed with the actual secondary state at its epoch, so the geometry relative to both primaries
         is preserved (see frames.cr3bpToEphemeris). The CR3BP time is mapped to physical time with tstar. The
-        central body must be the CR3BP's P1, e.g. an Earth-centered model and the Earth-Moon CR3BP (a P2-centered
-        model raises ValueError).
+        central body must be one of the CR3BP's primaries: e.g. an Earth-centered model for a translunar trajectory,
+        or a Moon-centered model for an orbit about the Moon such as an NRHO (the P1-centered state is shifted by the
+        actual P2 state).
+
+        With lstar given, the mapping keeps the CR3BP's fixed units instead: each state's position relative to the
+        central body and its inertial velocity (lstar and lstar / tstar) are only rotated into the instantaneous
+        axes. This keeps the physical state near the central body (e.g. a departure burn from a parking orbit) rather
+        than the geometry relative to the other primary, for flying a lower-fidelity design uncorrected in the
+        ephemeris model.
 
         Parameters
         ----------
@@ -231,28 +241,41 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
             Epoch (TDB Julian date) of CR3BP time 0
         secondary : str
             SPICE name of the CR3BP's P2
+        lstar : float, optional
+            CR3BP length unit (m) for the fixed-scale mapping (default: pulsating mapping)
+        primary : str
+            SPICE name of the CR3BP's P1
 
         Returns
         -------
         states : np.ndarray, shape (n, 7)
             Non-dimensional model states [r, v, t]
         """
-        self._check_secondary(secondary)
+        center = self._cr3bp_center(primary, secondary)
         traj = np.atleast_2d(np.asarray(traj, dtype=float))
         t_si = traj[:, 6] * tstar
-        p2 = getEphemerisState(secondary, jd0 + t_si / SECONDS_PER_DAY, self.central, self.Frame.SpiceFrame)
+        p2 = getEphemerisState(secondary, jd0 + t_si / SECONDS_PER_DAY, primary, self.Frame.SpiceFrame)
         out = np.empty((len(traj), 7))
         for i, (x, xm) in enumerate(zip(traj, np.atleast_2d(p2), strict=True)):
-            inertial = frames.cr3bpToEphemeris(x, mu, xm[0:3], xm[3:6])
+            if lstar is None:
+                inertial = frames.cr3bpToEphemeris(x, mu, xm[0:3], xm[3:6])
+                if center == "P2":
+                    inertial = inertial - xm
+            else:
+                rel = frames.cr3bpRotatingToInertial(x[0:6], 0.0, mu, center=center)
+                C = frames.instantaneousRotatingFrame(xm[0:3], xm[3:6])[0]
+                inertial = np.r_[C @ (rel[0:3] * lstar), C @ (rel[3:6] * lstar / tstar)]
             out[i, 0:3] = inertial[0:3] / self.lstar
             out[i, 3:6] = inertial[3:6] / self.vstar
         # model time of jd0 plus the elapsed time (avoids the round-off of a Julian date round trip)
         out[:, 6] = self.nd_time(jd0) + t_si / self.tstar
         return out
 
-    def to_cr3bp(self, traj, mu, secondary="MOON"):
+    def to_cr3bp(self, traj, mu, secondary="MOON", primary="EARTH"):
         """
-        Express model states in the instantaneous (pulsating) CR3BP rotating frame of the central body and secondary
+        Express model states in the instantaneous (pulsating) CR3BP rotating frame of two primaries
+
+        Inverse of the pulsating from_cr3bp. The central body must be one of the primaries.
 
         Parameters
         ----------
@@ -262,16 +285,49 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
             CR3BP mass ratio
         secondary : str
             SPICE name of the CR3BP's P2
+        primary : str
+            SPICE name of the CR3BP's P1
 
         Returns
         -------
         rotating : np.ndarray, shape (n, 6)
             Non-dimensional barycentric CR3BP rotating states
         """
-        self._check_secondary(secondary)
+        center = self._cr3bp_center(primary, secondary)
         traj = np.atleast_2d(np.asarray(traj, dtype=float))
-        r, v, _ = self.to_si(traj)
-        p2 = np.atleast_2d(self.body_state(secondary, traj[:, 6]))
+        r, v, jd = self.to_si(traj)
+        p2 = np.atleast_2d(getEphemerisState(secondary, jd, primary, self.Frame.SpiceFrame))
+        rel = np.column_stack([r, v]) + (p2 if center == "P2" else 0.0)  # states relative to P1
+        return np.array([frames.ephemerisToCr3bp(x, mu, xm[0:3], xm[3:6]) for x, xm in zip(rel, p2, strict=True)])
+
+    def rotating_axes_positions(self, traj, p1="EARTH", p2="MOON", origin=None):
+        """
+        Positions in the instantaneous axes of a body pair, without pulsation (a rotating view of a trajectory)
+
+        The axes are those of frames.instantaneousRotatingFrame: x from p1 to p2, z along p2's orbital angular
+        momentum about p1. E.g. p1="EARTH", p2="MOON" for the Earth-Moon rotating view, or p1="SUN", p2="EARTH" for
+        the Sun-Earth view (x from the Sun to the Earth).
+
+        Parameters
+        ----------
+        traj : array_like
+            Model states, shape (n, 7)
+        p1, p2 : str
+            SPICE names of the body pair that defines the axes
+        origin : str, optional
+            SPICE name of the body the positions are measured from (default the central body)
+
+        Returns
+        -------
+        positions : np.ndarray, shape (n, 3)
+            Dimensional positions (m) in the rotating axes
+        """
+        traj = np.atleast_2d(np.asarray(traj, dtype=float))
+        jd = self.jd(traj[:, -1])
+        r = traj[:, 0:3] * self.lstar
+        if origin is not None:
+            r = r - np.atleast_2d(getEphemerisState(origin, jd, self.central, self.Frame.SpiceFrame))[:, 0:3]
+        pair = np.atleast_2d(getEphemerisState(p2, jd, p1, self.Frame.SpiceFrame))
         return np.array(
-            [frames.ephemerisToCr3bp(np.r_[ri, vi], mu, xm[0:3], xm[3:6]) for ri, vi, xm in zip(r, v, p2, strict=True)]
+            [frames.instantaneousRotatingFrame(xs[0:3], xs[3:6])[0].T @ ri for xs, ri in zip(pair, r, strict=True)]
         )

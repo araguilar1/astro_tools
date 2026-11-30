@@ -25,6 +25,7 @@ dist/
 # SPICE kernels (downloaded on demand by examples)
 examples/data/kernels/
 
-# Lunar free return example output
+# Example outputs
 examples/output/lunar_free_return/
 examples/output/heteroclinic_lyapunov/
+examples/output/ballistic_lunar_transfer/

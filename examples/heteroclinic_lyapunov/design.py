@@ -35,7 +35,8 @@ from system import (
 
 from astro_tools.cr3bp_utils.connections import connectionTrajectory, findConnections, polylineIntersections
 from astro_tools.cr3bp_utils.lyapunov import lyapunovAtJacobi, lyapunovFamily
-from astro_tools.cr3bp_utils.manifolds import ManifoldBranch, planeEvent
+from astro_tools.cr3bp_utils.manifolds import ManifoldBranch
+from astro_tools.cr3bp_utils.propagation import planeEvent
 from astro_tools.cr3bp_utils.stm import monodromyStability
 from astro_tools.utils.asset import highAccuracyIntegrator
 from astro_tools.utils.general import distanceToPolyline

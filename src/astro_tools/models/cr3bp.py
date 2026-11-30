@@ -2,6 +2,7 @@
 cr3bp.py
 
 Copy of the base ASSET Circular Restricted Three-Body Problem (CR3BP), but allows users to specify mu, l*, and t*
+(directly, or from the primaries' gravitational parameters and distance with CR3BP.from_gm)
 
 Classes
 -------
@@ -325,3 +326,22 @@ class CR3BP(ODEBase, CR3BPFrame):
         ode = self.CR3BPEOMs(r, v, otherAccs=[], otherEOMs=[])
         ODEBase.__init__(self, ode, 6)
         ###################################
+
+    @classmethod
+    def from_gm(cls, gm1, gm2, lstar):
+        """
+        CR3BP from the primaries' gravitational parameters and their distance
+
+        Parameters
+        ----------
+        gm1, gm2 : float
+            Gravitational parameters of P1 and P2 (consistent units with lstar, e.g. m^3/s^2 and m)
+        lstar : float
+            Distance between the primaries (length unit)
+
+        Returns
+        -------
+        ode : CR3BP
+            mu = gm2 / (gm1 + gm2) and tstar = sqrt(lstar^3 / (gm1 + gm2)), so the frame turns at unit rate
+        """
+        return cls(gm2 / (gm1 + gm2), lstar, np.sqrt(lstar**3 / (gm1 + gm2)))

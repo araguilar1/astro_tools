@@ -24,6 +24,8 @@ instantaneousRotatingFrame : rotation matrix, distance, distance rate, and rotat
 cr3bpToEphemeris           : CR3BP rotating state to a dimensional P1-centered inertial state (ephemeris frame)
 ephemerisToCr3bp           : dimensional P1-centered inertial state to the CR3BP rotating frame (ephemeris frame)
 mirrorTrajectory           : mirror image of a trajectory under the CR3BP symmetry (x, -y, z, -vx, vy, -vz, -t)
+cr3bpToCr3bp               : states of one CR3BP rotating frame in another sharing its origin (patched 3-body design)
+apsisState                 : state at an apsis of an orbit about a point, from radius, direction, speed, and orbit tilt
 
 With times = 0 (and theta0 = 0), cr3bpRotatingToInertial returns each state's position relative to the chosen primary
 and its inertial velocity, both expressed in the rotating axes at that instant.
@@ -224,3 +226,82 @@ def mirrorTrajectory(traj):
     if traj.shape[1] > 6:
         out[:, 6] = traj[0, 6] + traj[-1, 6] - out[:, 6]
     return out
+
+
+def cr3bpToCr3bp(states, times, units_from, units_to, center_from="P1", center_to="P1", theta0=0.0):
+    """
+    Map states from one CR3BP rotating frame to another that turns about the same axis around a common origin
+
+    For patched three-body design, e.g. the Earth-Moon frame (Earth is P1) and the Sun-Earth frame (Earth is P2): both
+    rotate counterclockwise about +z of an inertial frame centered at the common origin, aligned with the "from" frame
+    at time 0. Each state goes to that inertial frame, is rescaled to the other system's units, and goes to the other
+    rotating frame at the same physical time.
+
+    Parameters
+    ----------
+    states : array_like
+        Shape (6,) or (n, 6+) non-dimensional rotating states of the "from" system (extra columns are ignored)
+    times : float or array_like
+        Non-dimensional times of the states in the "from" system, on a clock shared by both frames
+    units_from, units_to : tuple of float
+        (mu, lstar, tstar) of each system, in consistent dimensional units
+    center_from, center_to : str
+        The common origin as each system names it: "P1", "P2", or "barycenter"
+    theta0 : float
+        Angle of the "to" frame's x-axis from the "from" frame's x-axis at time 0 (rad)
+
+    Returns
+    -------
+    rotating : np.ndarray
+        Non-dimensional rotating states of the "to" system, 6 columns, with the leading shape of states
+    times_to : float or np.ndarray
+        The times in the "to" system's time unit
+    """
+    mu_a, l_a, t_a = units_from
+    mu_b, l_b, t_b = units_to
+    inertial = cr3bpRotatingToInertial(states, times, mu_a, center=center_from)
+    inertial[..., 0:3] *= l_a / l_b
+    inertial[..., 3:6] *= (l_a / t_a) / (l_b / t_b)
+    times_to = np.asarray(times, dtype=float) * t_a / t_b
+    return cr3bpInertialToRotating(inertial, times_to, mu_b, center=center_to, theta0=theta0), times_to
+
+
+def apsisState(radius, angle, speed, prograde=True, tilt=0.0, center=None, rotating=False):
+    """
+    State at an apsis (periapsis or apoapsis) of an orbit about a point
+
+    The apsis direction lies in the xy-plane at the given angle from +x. The velocity is perpendicular to it, with
+    its in-plane part counterclockwise (prograde) or clockwise, tilted out of the plane by the tilt angle (the orbit's
+    inclination to the xy-plane is tilt when prograde and 180 deg - tilt when not).
+
+    Parameters
+    ----------
+    radius : float
+        Apsis radius
+    angle : float
+        Angle of the apsis direction from +x in the xy-plane (rad)
+    speed : float
+        Inertial speed at the apsis
+    prograde : bool
+        Counterclockwise (True) or clockwise in-plane motion
+    tilt : float
+        Rotation of the velocity out of the xy-plane, toward +z (rad)
+    center : array_like, optional
+        Position of the point, added to the apsis position (default: return the state relative to the point)
+    rotating : bool
+        The axes are a non-dimensional frame rotating at unit rate about +z (CR3BP, BCR4BP): return the rotating
+        velocity, inertial velocity - z_hat x (r - center), instead of the inertial velocity
+
+    Returns
+    -------
+    state : np.ndarray, shape (6,)
+        [r, v] at the apsis
+    """
+    u = np.array([np.cos(angle), np.sin(angle), 0.0])
+    w = np.array([-np.sin(angle), np.cos(angle), 0.0])
+    s = radius * u
+    v = speed * ((1.0 if prograde else -1.0) * np.cos(tilt) * w + np.sin(tilt) * Z_HAT)
+    if rotating:
+        v = v - np.cross(Z_HAT, s)
+    r = s if center is None else s + np.asarray(center, dtype=float)
+    return np.concatenate([r, v])

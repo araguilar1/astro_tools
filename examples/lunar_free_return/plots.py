@@ -66,22 +66,13 @@ def ephemerisRot(model, traj):
     Earth-centered and Moon-centered positions (m) in the instantaneous Earth-Moon rotating axes (no pulsation),
     geocentric J2000 positions (m), Moon J2000 positions (m), and time since TLI (s)
     """
-    earth_rot, moon_rot, inertial, moon_pos, t = [], [], [], [], []
-    for x in traj:
-        r, _, ts = model.toSI(x)
-        xm = model.ode.body_state("MOON", x[6])
-        C = frames.instantaneousRotatingFrame(xm[0:3], xm[3:6])[0]
-        earth_rot.append(C.T @ r)
-        moon_rot.append(C.T @ (r - xm[0:3]))
-        inertial.append(r)
-        moon_pos.append(xm[0:3])
-        t.append(ts)
+    traj = np.asarray(traj)
     return {
-        "earth_rot": np.array(earth_rot),
-        "moon_rot": np.array(moon_rot),
-        "inertial": np.array(inertial),
-        "moon": np.array(moon_pos),
-        "t": np.array(t),
+        "earth_rot": model.ode.rotating_axes_positions(traj),
+        "moon_rot": model.ode.rotating_axes_positions(traj, origin="MOON"),
+        "inertial": traj[:, 0:3] * model.lstar,
+        "moon": model.ode.body_state("MOON", traj[:, 6])[:, 0:3],
+        "t": (traj[:, 6] - model.t_tli) * model.tstar,
     }
 
 
@@ -389,7 +380,7 @@ def figureEphemeris(cr, eph, eph_uncorrected, path):
             z=m[:, 2],
             mode="lines",
             name="Moon (DE440)",
-            line={"color": MUTED, "dash": "dash", "width": 3},
+            line={"color": MUTED, "width": 2},  # solid: 3D dashes restart on every segment and render broken
             hovertemplate=hover3d,
         ),
         row=1,
