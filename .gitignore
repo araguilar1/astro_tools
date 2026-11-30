@@ -29,3 +29,4 @@ examples/data/kernels/
 examples/output/lunar_free_return/
 examples/output/heteroclinic_lyapunov/
 examples/output/ballistic_lunar_transfer/
+examples/output/nrho_stationkeeping/

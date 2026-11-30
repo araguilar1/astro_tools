@@ -14,8 +14,12 @@ stm                  : state transition matrix computation and analysis (monodro
 lyapunov             : planar Lyapunov orbits (linear guess, corrector, family continuation, energy targeting)
 manifolds            : stable/unstable manifolds of periodic orbits, ManifoldBranch
 propagation          : accurate event states for any ODE (plane crossings, apses, radius crossings)
+multiple_shooting    : multiple shooting corrector for any ODE (e.g. a periodic orbit carried into an ephemeris
+                       model over many revolutions)
+stationkeeping       : station-keeping building blocks (minimum-norm targeted maneuvers for many states at once,
+                       finite difference Jacobian, Gates execution errors)
 connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section, and the
                        full connection trajectories
 ftle                 : finite-time Lyapunov exponents
-solve_periodic_orbit : periodic orbit solver (solvePeriodic)
+solve_periodic_orbit : periodic orbit solver (solvePeriodic, optionally at a fixed period)
 """
