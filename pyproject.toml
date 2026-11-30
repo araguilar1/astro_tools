@@ -24,6 +24,7 @@ dependencies = [
 
 [project.optional-dependencies]
 examples = ["prettytable>=3.0"]
+anise = ["anise>=0.10"]  # ANISE ephemeris source (utils.ephemerides.AniseEphemeris)
 dev = ["ruff"]
 
 [tool.setuptools.dynamic]

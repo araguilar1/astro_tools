@@ -13,16 +13,23 @@ over a week). This model instead pairs each perturbing body's direct term with i
 
 which is exact for the chosen set of bodies.
 
-EphemerisNBody.from_spice builds the frame and the ODE in one call. The model also converts between model units, SI,
-and epochs, gives the perturbing bodies' states (as SPICE queries, or as ASSET interpolated functions of model time for
-use in constraints), maps whole trajectories to and from a CR3BP through the instantaneous rotating frame (to seed
-ephemeris corrections with CR3BP solutions, in a model centered on either primary), and expresses positions in the
-instantaneous axes of any body pair (e.g. the Earth-Moon or Sun-Earth rotating view of a trajectory). The SI helpers
-assume the frame was built in SI units (m, m^3/s^2), the units getEphemerisState returns.
+EphemerisNBody.from_spice builds the frame and the ODE in one call from the SPICE kernel pool (ASSET's NBodyFrame).
+EphemerisNBody.from_ephemeris builds it from any ephemeris source of utils.ephemerides (spiceypy or ANISE), sampling
+the bodies' states into ASSET interpolation tables itself (TabulatedFrame), with explicit gravitational parameters;
+every later query of the model (body states, CR3BP mappings, rotating views) then goes through that same source. The
+model also converts between model units, SI, and epochs, gives the perturbing bodies' states (as ephemeris queries,
+or as ASSET interpolated functions of model time for use in constraints), maps whole trajectories to and from a CR3BP
+through the instantaneous rotating frame (to seed ephemeris corrections with CR3BP solutions, in a model centered on
+either primary), and expresses positions in the instantaneous axes of any body pair (e.g. the Earth-Moon or Sun-Earth
+rotating view of a trajectory). The SI helpers assume the frame was built in SI units (m, m^3/s^2), the units the
+ephemeris sources return.
 
 Classes
 -------
-EphemerisNBody : central-body-centered N-body ODE built on an asset_asrl NBodyFrame (state [r, v, t], non-dimensional)
+EphemerisNBody : central-body-centered N-body ODE built on an asset_asrl NBodyFrame or a TabulatedFrame (state
+                 [r, v, t], non-dimensional)
+TabulatedFrame : the frame data EphemerisNBody needs (central body, units, epoch, body tables), tabulated from any
+                 ephemeris source
 """
 
 import asset_asrl as ast
@@ -32,7 +39,8 @@ from asset_asrl.Astro.Extensions.TwoBodyFrame import TwoBodyFrame
 from asset_asrl.OptimalControl import ODEBase
 
 from .. import frames
-from ..utils.spice import SECONDS_PER_DAY, getEphemerisState
+from ..utils.ephemerides import SpiceEphemeris
+from ..utils.spice import SECONDS_PER_DAY
 
 vf = ast.VectorFunctions
 oc = ast.OptimalControl
@@ -54,6 +62,8 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
 
     Attributes
     ----------
+    source : SpiceEphemeris or AniseEphemeris
+        Ephemeris source of every body query (the frame's source, default spiceypy)
     central : str
         SPICE name of the central body
     j2 : bool
@@ -65,6 +75,7 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
     def __init__(self, frame, bodies=None, j2=False):
         TwoBodyFrame.__init__(self, frame.P1mu, frame.lstar)
         self.Frame = frame
+        self.source = getattr(frame, "source", None) or SpiceEphemeris()
         self.central = frame.P1name
         self.bodies = list(frame.AltBodyNames if bodies is None else bodies)
         self.j2 = j2
@@ -139,6 +150,49 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         ode.table_points = n_bodies
         return ode
 
+    @classmethod
+    def from_ephemeris(cls, source, central, mu, lstar, jd_start, jd_end, bodies, mus, n_bodies=6000, frame="J2000"):
+        """
+        Build the model from any ephemeris source (spiceypy or ANISE, see utils.ephemerides)
+
+        The bodies' positions relative to the central body are sampled from the source at n_bodies evenly spaced epochs
+        (including both ends) into ASSET interpolation tables, as NBodyFrame does from SPICE. Gravitational parameters
+        are given explicitly, so two sources can share one constant set. No J2.
+
+        Parameters
+        ----------
+        source : SpiceEphemeris or AniseEphemeris
+            Ephemeris source
+        central : str
+            Name of the central body, e.g. "SUN"
+        mu : float
+            Central body gravitational parameter (m^3/s^2)
+        lstar : float
+            Length unit (m); the time unit is sqrt(lstar^3 / mu)
+        jd_start, jd_end : float
+            Time window of the tables (TDB Julian dates); model time 0 is jd_start
+        bodies : sequence of str
+            Perturbing bodies
+        mus : dict or sequence of float
+            Their gravitational parameters (m^3/s^2), by name or in the order of bodies
+        n_bodies : int
+            Number of table points per body
+        frame : str
+            Inertial frame (e.g. "J2000")
+
+        Returns
+        -------
+        ode : EphemerisNBody
+            The ODE, with its TabulatedFrame in ode.Frame
+        """
+        mus = [mus[b] for b in bodies] if isinstance(mus, dict) else list(mus)
+        tab = TabulatedFrame(source, central, mu, lstar, jd_start, jd_end, frame)
+        for name, mu_b in zip(bodies, mus, strict=True):
+            tab.add_body(name, mu_b, n_bodies)
+        ode = cls(tab)
+        ode.table_points = n_bodies
+        return ode
+
     def jd(self, t):
         """TDB Julian date(s) of non-dimensional model time(s)."""
         return self.Frame.JD0 + np.asarray(t) * self.tstar / SECONDS_PER_DAY
@@ -166,7 +220,7 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
 
     def body_state(self, name, t):
         """
-        SPICE state of a body relative to the central body at model time(s), in m and m/s
+        Ephemeris state of a body relative to the central body at model time(s), in m and m/s (from the model's source)
 
         Parameters
         ----------
@@ -180,7 +234,7 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         state : np.ndarray
             Shape (6,) or (n, 6)
         """
-        return getEphemerisState(name, self.jd(t), observer=self.central, frame=self.Frame.SpiceFrame)
+        return self.source.state(name, self.jd(t), observer=self.central, frame=self.Frame.SpiceFrame)
 
     def body_state_function(self, name, n=None):
         """
@@ -254,7 +308,7 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         center = self._cr3bp_center(primary, secondary)
         traj = np.atleast_2d(np.asarray(traj, dtype=float))
         t_si = traj[:, 6] * tstar
-        p2 = getEphemerisState(secondary, jd0 + t_si / SECONDS_PER_DAY, primary, self.Frame.SpiceFrame)
+        p2 = self.source.state(secondary, jd0 + t_si / SECONDS_PER_DAY, primary, self.Frame.SpiceFrame)
         out = np.empty((len(traj), 7))
         for i, (x, xm) in enumerate(zip(traj, np.atleast_2d(p2), strict=True)):
             if lstar is None:
@@ -296,7 +350,7 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         center = self._cr3bp_center(primary, secondary)
         traj = np.atleast_2d(np.asarray(traj, dtype=float))
         r, v, jd = self.to_si(traj)
-        p2 = np.atleast_2d(getEphemerisState(secondary, jd, primary, self.Frame.SpiceFrame))
+        p2 = np.atleast_2d(self.source.state(secondary, jd, primary, self.Frame.SpiceFrame))
         rel = np.column_stack([r, v]) + (p2 if center == "P2" else 0.0)  # states relative to P1
         return np.array([frames.ephemerisToCr3bp(x, mu, xm[0:3], xm[3:6]) for x, xm in zip(rel, p2, strict=True)])
 
@@ -326,8 +380,81 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         jd = self.jd(traj[:, -1])
         r = traj[:, 0:3] * self.lstar
         if origin is not None:
-            r = r - np.atleast_2d(getEphemerisState(origin, jd, self.central, self.Frame.SpiceFrame))[:, 0:3]
-        pair = np.atleast_2d(getEphemerisState(p2, jd, p1, self.Frame.SpiceFrame))
+            r = r - np.atleast_2d(self.source.state(origin, jd, self.central, self.Frame.SpiceFrame))[:, 0:3]
+        pair = np.atleast_2d(self.source.state(p2, jd, p1, self.Frame.SpiceFrame))
         return np.array(
             [frames.instantaneousRotatingFrame(xs[0:3], xs[3:6])[0].T @ ri for xs, ri in zip(pair, r, strict=True)]
         )
+
+
+class TabulatedFrame(TwoBodyFrame):
+    """
+    Frame data of EphemerisNBody tabulated from any ephemeris source (spiceypy or ANISE)
+
+    Holds what EphemerisNBody reads from ASSET's NBodyFrame (central body, units, epoch window, and the perturbing
+    bodies' position tables and gravitational parameters) without querying the SPICE kernel pool, so the model can
+    run on ANISE alone. Usually built through EphemerisNBody.from_ephemeris.
+
+    Parameters
+    ----------
+    source : SpiceEphemeris or AniseEphemeris
+        Ephemeris source
+    central : str
+        Name of the central body
+    mu : float
+        Central body gravitational parameter (m^3/s^2)
+    lstar : float
+        Length unit (m)
+    jd_start, jd_end : float
+        Time window of the tables (TDB Julian dates); model time 0 is jd_start
+    frame : str
+        Inertial frame of the source queries (e.g. "J2000")
+    """
+
+    def __init__(self, source, central, mu, lstar, jd_start, jd_end, frame="J2000"):
+        TwoBodyFrame.__init__(self, mu, lstar)
+        self.source = source
+        self.P1name = central
+        self.JD0 = float(jd_start)
+        self.JDF = float(jd_end)
+        self.SpiceFrame = frame
+        self.P1_J2 = False
+        self.AltBodyGTables = {}
+        self.AltBodyLocFuncs = {}
+        self.AltBodyMuVals = {}
+        self.AltBodyNames = []
+
+    def _samples(self, name, n):
+        """Non-dimensional states of a body relative to the central body at n evenly spaced epochs, time last."""
+        jd = np.linspace(self.JD0, self.JDF, n)
+        x = np.atleast_2d(self.source.state(name, jd, observer=self.P1name, frame=self.SpiceFrame))
+        t = (jd - self.JD0) * SECONDS_PER_DAY / self.tstar
+        return np.column_stack([x[:, 0:3] / self.lstar, x[:, 3:6] / self.vstar, t])
+
+    def add_body(self, name, mu, n=6000):
+        """
+        Add a perturbing body: tabulate its position relative to the central body
+
+        Parameters
+        ----------
+        name : str
+            Body name
+        mu : float
+            Gravitational parameter (m^3/s^2)
+        n : int
+            Number of table points
+        """
+        data = self._samples(name, n)
+        self.AltBodyGTables[name] = ast.OptimalControl.LGLInterpTable(3, list(data[:, [0, 1, 2, 6]]), n)
+        self.AltBodyLocFuncs[name] = oc.InterpFunction_3(self.AltBodyGTables[name]).vf()
+        self.AltBodyMuVals[name] = mu / self.mustar
+        self.AltBodyNames.append(name)
+
+    def GetSpiceBodyTable(self, name, n):
+        """
+        Interpolation table of a body's non-dimensional state [r, v] relative to the central body
+
+        Named as NBodyFrame's method so EphemerisNBody.body_state_function works on either frame; the states come from
+        this frame's source, not necessarily SPICE.
+        """
+        return ast.OptimalControl.LGLInterpTable(6, list(self._samples(name, n)), n)

@@ -28,6 +28,7 @@ withAlpha    : hex color with transparency
 circlePoints : points on a circle
 arrow        : arrow annotation in data coordinates
 brouckeDiagram : Broucke stability diagram background (bifurcation lines, complex-quadruplet parabola, stable region)
+porkchopContours : labeled contour lines of a porkchop quantity over departure and arrival dates
 """
 
 import importlib.util
@@ -846,3 +847,76 @@ def brouckeDiagram(
         )  # fmt: skip
     fig.update_xaxes(range=[f(alpha_range[0]), f(alpha_range[1])], title_text="α", row=row, col=col)
     fig.update_yaxes(range=[f(beta_range[0]), f(beta_range[1])], title_text="β", row=row, col=col)
+
+
+# single-hue sequential ramp (dark for low values, the usual region of interest of a porkchop)
+PORKCHOP_RAMP = [[0.0, "#0d3b78"], [1.0, "#8db8ec"]]
+
+
+def porkchopContours(
+    fig: go.Figure,
+    row: int,
+    col: int,
+    x,
+    y,
+    z,
+    levels,
+    name: str,
+    colorscale=None,
+    color: str = None,
+    dash: str = "solid",
+    width: float = 1.2,
+    label_format: str = ".0f",
+    hover_units: str = "",
+    showlegend: bool = True,
+):
+    """
+    Draw labeled contour lines of a porkchop quantity (e.g. launch C3, arrival v-infinity, or time of flight)
+
+    Parameters
+    ----------
+    fig : go.Figure
+        Figure (made with make_subplots)
+    row, col : int
+        Subplot location
+    x, y : array_like
+        Departure and arrival coordinates (e.g. ISO date strings for date axes), lengths n_d and n_a
+    z : array_like, shape (n_d, n_a)
+        Quantity on the grid (NaN where undefined; clip it beforehand to hide a region such as the 180 deg ridge)
+    levels : tuple of float
+        (start, end, step) of the contour levels
+    name : str
+        Legend name
+    colorscale : list, optional
+        Colorscale of the lines (default PORKCHOP_RAMP); ignored when color is given
+    color : str, optional
+        One color for every line (e.g. MUTED for time-of-flight lines)
+    dash : str
+        Line dash
+    width : float
+        Line width
+    label_format : str
+        d3 format of the line labels
+    hover_units : str
+        Units shown in the hover
+    showlegend : bool
+        Show a legend entry
+
+    Returns
+    -------
+    None
+    """
+    scale = [[0.0, color], [1.0, color]] if color is not None else (colorscale or PORKCHOP_RAMP)
+    start, end, step = levels
+    fig.add_trace(
+        go.Contour(
+            x=x, y=y, z=np.asarray(z, dtype=float).T, name=name, showlegend=showlegend, showscale=False,
+            colorscale=scale, line={"width": width, "dash": dash}, connectgaps=False,
+            contours={"coloring": "lines", "start": start, "end": end, "size": step, "showlabels": True,
+                      "labelfont": {"size": 10, "color": MUTED if color is None else color},
+                      "labelformat": label_format},
+            hovertemplate=f"departure %{{x}}<br>arrival %{{y}}<br>{name} %{{z:{label_format}}} {hover_units}"
+            "<extra></extra>",
+        ),
+        row=row, col=col,
+    )  # fmt: skip

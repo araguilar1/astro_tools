@@ -34,6 +34,8 @@ bPlane                   : B-plane targeting parameters (B.T, B.R) of a hyperbol
 sphereOfInfluence        : Laplace sphere of influence radius
 hohmannTransfer          : Hohmann transfer delta-Vs and time of flight between circular orbits
 insertionDeltaV          : periapsis burn from an approach of given C3 into an orbit with the same periapsis
+lambert                  : Lambert's problem (Izzo 2015), zero or multiple revolutions, low- or high-energy branch
+lambertGrid              : vectorized zero-revolution Lambert solver for many problems at once (porkchop grids)
 """
 
 import numpy as np
@@ -733,3 +735,335 @@ def insertionDeltaV(c3, rp, mu, ecc=0.0):
         sqrt(c3 + 2 mu / rp) - sqrt(mu (1 + ecc) / rp)
     """
     return np.sqrt(c3 + 2.0 * mu / rp) - np.sqrt(mu * (1.0 + ecc) / rp)
+
+
+# Lambert's problem: D. Izzo, "Revisiting Lambert's problem", Celestial Mechanics and Dynamical Astronomy 121 (2015),
+# following the reference implementation in ESA's pykep/kep3 (lambert_problem.cpp). Nondimensional time of flight
+# T = sqrt(2 mu / s^3) tof, with s the semi-perimeter of the triangle (r1, r2, chord c), and lambda^2 = 1 - c / s.
+# The unknown x satisfies x^2 = 1 - a_min / a (a_min = s / 2): x in (-1, 1) for ellipses (x = 0 is the minimum-energy
+# ellipse), x = 1 parabolic, x > 1 hyperbolic. For zero revolutions T(x) decreases monotonically; for N >= 1 it has a
+# single minimum T_min(N) at x_min, with a left branch (x < x_min) and a right branch (x > x_min).
+
+_LAMBERT_X_TOL = 1e-12
+_LAMBERT_MAX_ITER = 30
+
+
+def _lambertGeometry(r1, r2, prograde):
+    """Return the Izzo geometry (norms, semi-perimeter, lambda, radial and tangential unit vectors) of (n, 3) arrays."""
+    r1n = np.linalg.norm(r1, axis=-1)
+    r2n = np.linalg.norm(r2, axis=-1)
+    c = np.linalg.norm(r2 - r1, axis=-1)
+    s = 0.5 * (r1n + r2n + c)
+    ir1 = r1 / r1n[:, None]
+    ir2 = r2 / r2n[:, None]
+    ih = np.cross(ir1, ir2)
+    ih = ih / np.linalg.norm(ih, axis=-1)[:, None]
+    lam = np.sqrt(np.clip(1.0 - c / s, 0.0, 1.0))
+    it1 = np.cross(ih, ir1)
+    it2 = np.cross(ih, ir2)
+    it1 = it1 / np.linalg.norm(it1, axis=-1)[:, None]
+    it2 = it2 / np.linalg.norm(it2, axis=-1)[:, None]
+    # The short way (lambda > 0) has angular momentum along ih. Flip to the long way when that is not the requested
+    # direction relative to +z: h_z > 0 for prograde, h_z < 0 for retrograde.
+    sign = np.where(ih[:, 2] < 0.0, -1.0, 1.0)
+    if not prograde:
+        sign = -sign
+    return r1n, r2n, c, s, sign * lam, ir1, ir2, sign[:, None] * it1, sign[:, None] * it2
+
+
+def _hypergeometricF(z, tol=1e-11):
+    """Return the hypergeometric function 2F1(3, 1, 5/2, z) by its series (|z| small near the parabola)."""
+    total = np.ones_like(z)
+    term = np.ones_like(z)
+    for j in range(200):
+        term = term * (3.0 + j) * (1.0 + j) / (2.5 + j) * z / (j + 1.0)
+        total = total + term
+        if not np.any(np.abs(term) > tol):
+            break
+    return total
+
+
+def _lambertTof(x, lam, n):
+    """Return the nondimensional time of flight T(x) for arrays x, lambda, and revolution counts n."""
+    x, lam, n = (np.asarray(arr, dtype=float) for arr in np.broadcast_arrays(x, lam, n))
+    tof = np.empty_like(x)
+    dist = np.abs(x - 1.0)
+    lagrange = (dist < 0.2) & (dist > 0.01)
+    battin = dist <= 0.01
+    lancaster = ~(lagrange | battin)
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        if np.any(lagrange):
+            xl, ll, nl = x[lagrange], lam[lagrange], n[lagrange]
+            a = 1.0 / (1.0 - xl * xl)
+            sgn = np.where(ll < 0.0, -1.0, 1.0)
+            ell = a > 0.0
+            res = np.empty_like(xl)
+            ae, xe = a[ell], xl[ell]
+            alfa = 2.0 * np.arccos(xe)
+            beta = sgn[ell] * 2.0 * np.arcsin(np.sqrt(ll[ell] ** 2 / ae))
+            res[ell] = ae * np.sqrt(ae) * ((alfa - np.sin(alfa)) - (beta - np.sin(beta)) + 2.0 * np.pi * nl[ell]) / 2.0
+            ah, xh = a[~ell], xl[~ell]
+            alfa = 2.0 * np.arccosh(xh)
+            beta = sgn[~ell] * 2.0 * np.arcsinh(np.sqrt(-(ll[~ell] ** 2) / ah))
+            res[~ell] = -ah * np.sqrt(-ah) * ((beta - np.sinh(beta)) - (alfa - np.sinh(alfa))) / 2.0
+            tof[lagrange] = res
+        if np.any(battin):
+            xb, lb, nb = x[battin], lam[battin], n[battin]
+            e_b = xb * xb - 1.0
+            z = np.sqrt(1.0 + lb * lb * e_b)
+            eta = z - lb * xb
+            q = 4.0 / 3.0 * _hypergeometricF(0.5 * (1.0 - lb - xb * eta))
+            tof[battin] = (eta**3 * q + 4.0 * lb * eta) / 2.0 + nb * np.pi / np.abs(e_b) ** 1.5
+        if np.any(lancaster):
+            xc, lc, nc = x[lancaster], lam[lancaster], n[lancaster]
+            e_c = xc * xc - 1.0
+            y = np.sqrt(np.abs(e_c))
+            z = np.sqrt(1.0 + lc * lc * e_c)
+            g = xc * z - lc * e_c
+            d = np.where(
+                e_c < 0.0,
+                nc * np.pi + np.arccos(np.clip(g, -1.0, 1.0)),
+                np.log(y * (z - lc * xc) + g),
+            )
+            tof[lancaster] = (xc - lc * z - d / y) / e_c
+    return tof
+
+
+def _lambertTofDerivatives(x, tof, lam):
+    """Return dT/dx, d2T/dx2, d3T/dx3 at x, given T(x) (Izzo 2015, eq. 22)."""
+    l2 = lam * lam
+    l3 = l2 * lam
+    umx2 = 1.0 - x * x
+    y = np.sqrt(1.0 - l2 * umx2)
+    dt = (3.0 * tof * x - 2.0 + 2.0 * l3 * x / y) / umx2
+    ddt = (3.0 * tof + 5.0 * x * dt + 2.0 * (1.0 - l2) * l3 / y**3) / umx2
+    dddt = (7.0 * x * ddt + 8.0 * dt - 6.0 * (1.0 - l2) * l2 * l3 * x / y**5) / umx2
+    return dt, ddt, dddt
+
+
+def _lambertHouseholder(t_target, x0, lam, n, tol=_LAMBERT_X_TOL, max_iter=_LAMBERT_MAX_ITER):
+    """Solve T(x) = t_target by Householder iterations, vectorized; return x and a converged mask."""
+    x = np.array(x0, dtype=float)
+    lam = np.broadcast_to(lam, x.shape)
+    n = np.broadcast_to(n, x.shape)
+    t_target = np.broadcast_to(t_target, x.shape)
+    active = np.flatnonzero(np.isfinite(x))
+    converged = np.zeros(x.shape, dtype=bool)
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        for _ in range(max_iter):
+            if active.size == 0:
+                break
+            xa, la = x[active], lam[active]
+            tof = _lambertTof(xa, la, n[active])
+            dt, ddt, dddt = _lambertTofDerivatives(xa, tof, la)
+            delta = tof - t_target[active]
+            dt2 = dt * dt
+            x_new = xa - delta * (dt2 - delta * ddt / 2.0) / (dt * (dt2 - delta * ddt) + dddt * delta * delta / 6.0)
+            err = np.abs(x_new - xa)
+            x[active] = x_new
+            done = err <= tol
+            converged[active[done]] = True
+            active = active[~done & np.isfinite(x_new)]
+    converged &= np.isfinite(x)
+    # Guard against convergence onto a spurious point: the time of flight must match
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        residual = np.abs(_lambertTof(x, lam, n) - t_target)
+    converged &= residual <= 1e-8 * np.maximum(t_target, 1.0)
+    return x, converged
+
+
+def _lambertGuessZeroRev(t, lam):
+    """Return Izzo's initial guess for the zero-revolution x (eq. 30)."""
+    lam2 = lam * lam
+    t00 = np.arccos(lam) + lam * np.sqrt(1.0 - lam2)
+    t1 = 2.0 / 3.0 * (1.0 - lam2 * lam)
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        x_long = -(t - t00) / (t - t00 + 4.0)
+        x_short = t1 * (t1 - t) / (0.4 * (1.0 - lam2 * lam2 * lam) * t) + 1.0
+        x_mid = (t / t00) ** (np.log(2.0) / np.log(t1 / t00)) - 1.0
+    return np.where(t >= t00, x_long, np.where(t <= t1, x_short, x_mid))
+
+
+def _lambertMinimumTof(lam, revs):
+    """Return x_min and T_min of the revs-revolution time-of-flight curve, by Halley iterations from x = 0."""
+    lam = np.atleast_1d(lam)
+    x = np.zeros_like(lam)
+    tof = _lambertTof(x, lam, revs)
+    for _ in range(30):
+        dt, ddt, dddt = _lambertTofDerivatives(x, tof, lam)
+        x_new = x - dt * ddt / (ddt * ddt - dt * dddt / 2.0) if np.all(dt != 0.0) else x
+        done = np.all(np.abs(x_new - x) < 1e-13)
+        x = x_new
+        tof = _lambertTof(x, lam, revs)
+        if done:
+            break
+    return x, tof
+
+
+def _lambertVelocities(x, mu, r1n, r2n, c, s, lam, ir1, ir2, it1, it2):
+    """Return the terminal velocities (n, 3) from the solved x (Izzo 2015, Algorithm 1)."""
+    gamma = np.sqrt(mu * s / 2.0)
+    rho = (r1n - r2n) / c
+    sigma = np.sqrt(np.clip(1.0 - rho * rho, 0.0, None))
+    lam2 = lam * lam
+    y = np.sqrt(1.0 - lam2 + lam2 * x * x)
+    vr1 = gamma * ((lam * y - x) - rho * (lam * y + x)) / r1n
+    vr2 = -gamma * ((lam * y - x) + rho * (lam * y + x)) / r2n
+    vt = gamma * sigma * (y + lam * x)
+    v1 = vr1[:, None] * ir1 + (vt / r1n)[:, None] * it1
+    v2 = vr2[:, None] * ir2 + (vt / r2n)[:, None] * it2
+    return v1, v2
+
+
+def lambert(r1, r2, tof, mu, prograde=True, revs=0, low_path=True):
+    """
+    Solve Lambert's problem with Izzo's algorithm (zero or multiple complete revolutions)
+
+    D. Izzo, "Revisiting Lambert's problem", Celest. Mech. Dyn. Astr. 121 (2015) 1-15, following ESA's pykep reference
+    implementation: Householder iterations on x (with x^2 = 1 - a_min / a) for the nondimensional time of flight
+    T = sqrt(2 mu / s^3) tof, using Battin's series near the parabola, Lagrange's closed form near it, and Lancaster's
+    expression elsewhere. Elliptic, parabolic, and hyperbolic transfers are all handled.
+
+    The transfer plane is the plane of r1 and r2, so a transfer of exactly 180 deg (r1 and r2 anti-parallel) is
+    singular and raises ValueError; near-180 deg transfers work, but the plane (and the out-of-plane velocity) is then
+    ill-conditioned.
+
+    Parameters
+    ----------
+    r1 : array_like
+        Initial position (3,)
+    r2 : array_like
+        Final position (3,)
+    tof : float
+        Time of flight (> 0)
+    mu : float
+        Gravitational parameter
+    prograde : bool
+        True for a transfer with angular momentum along +z of the frame (h_z > 0), False for h_z < 0 (retrograde). The
+        transfer angle is in (0, 180) deg or (180, 360) deg accordingly, as in Izzo/pykep. When r1 x r2 has no z
+        component, the short way is taken as prograde.
+    revs : int
+        Number of complete revolutions (0, 1, 2, ...)
+    low_path : bool
+        For revs >= 1 there are two solutions with the same time of flight. True (default) returns the low-energy
+        solution: smaller semi-major axis and smaller departure speed, Izzo's left branch (x < x_min). False returns the
+        high-energy solution: larger semi-major axis, the right branch (x > x_min). (This is the opposite of the
+        poliastro/lamberthub `low_path` flag, which selects the larger x.) Ignored for revs = 0.
+
+    Returns
+    -------
+    v1, v2 : tuple of np.ndarray
+        Velocities (3,) at r1 and at r2
+
+    Raises
+    ------
+    ValueError
+        If tof or mu is not positive, r1 and r2 are collinear (the transfer plane is undefined), or no solution with
+        revs revolutions exists (tof below that branch's minimum time of flight)
+    RuntimeError
+        If the iterations do not converge
+    """
+    r1 = np.asarray(r1, dtype=float).reshape(1, 3)
+    r2 = np.asarray(r2, dtype=float).reshape(1, 3)
+    revs = int(revs)
+    if not tof > 0.0:
+        raise ValueError("lambert: the time of flight must be positive")
+    if not mu > 0.0:
+        raise ValueError("lambert: the gravitational parameter must be positive")
+    if revs < 0:
+        raise ValueError("lambert: revs must be a non-negative integer")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        geometry = _lambertGeometry(r1, r2, prograde)
+    r1n, r2n, c, s, lam = geometry[:5]
+    if not (np.all(np.isfinite(geometry[-1])) and c[0] > 0.0):
+        raise ValueError("lambert: r1 and r2 are collinear (0 or 180 deg transfer), so the transfer plane is undefined")
+    t = np.sqrt(2.0 * mu / s**3) * tof
+
+    if revs == 0:
+        x0 = _lambertGuessZeroRev(t, lam)
+        x, ok = _lambertHouseholder(t, x0, lam, 0)
+    else:
+        x_min, t_min = _lambertMinimumTof(lam, revs)
+        if t[0] < t_min[0]:
+            tof_min = t_min[0] / np.sqrt(2.0 * mu / s[0] ** 3)
+            raise ValueError(
+                f"lambert: no {revs}-revolution solution, the time of flight {tof:.6g} is below {tof_min:.6g}"
+            )
+        # Izzo's initial guesses (eq. 31): left branch (low energy) and right branch (high energy)
+        if low_path:
+            tmp = ((revs * np.pi + np.pi) / (8.0 * t)) ** (2.0 / 3.0)
+        else:
+            tmp = (8.0 * t / (revs * np.pi)) ** (2.0 / 3.0)
+        x, ok = _lambertHouseholder(t, (tmp - 1.0) / (tmp + 1.0), lam, revs)
+        on_branch = x[0] < x_min[0] if low_path else x[0] > x_min[0]
+        if not (ok[0] and on_branch):
+            x, ok = _lambertBisect(t, lam, revs, x_min, right=not low_path)
+    if not ok[0]:
+        raise RuntimeError("lambert: the iterations did not converge")
+    v1, v2 = _lambertVelocities(x, mu, *geometry)
+    return v1[0], v2[0]
+
+
+def _lambertBisect(t, lam, revs, x_min, right):
+    """Fallback for a multi-revolution branch: bisect T(x) = t on (x_min, 1) (right) or (-1, x_min) (left)."""
+    lo, hi = (x_min.copy(), np.ones_like(x_min)) if right else (-np.ones_like(x_min), x_min.copy())
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        above = _lambertTof(mid, lam, revs) > t
+        # T increases away from x_min on both branches
+        if right:
+            hi = np.where(above, mid, hi)
+            lo = np.where(above, lo, mid)
+        else:
+            lo = np.where(above, mid, lo)
+            hi = np.where(above, hi, mid)
+        if np.all(hi - lo < 1e-15):
+            break
+    x = 0.5 * (lo + hi)
+    ok = np.abs(_lambertTof(x, lam, revs) - t) <= 1e-8 * np.maximum(t, 1.0)
+    return x, ok
+
+
+def lambertGrid(r1, r2, tof, mu, prograde=True):
+    """
+    Solve many zero-revolution Lambert problems at once (vectorized Izzo algorithm, e.g. for porkchop plots)
+
+    Same algorithm and conventions as `lambert` with revs = 0, with the Householder iterations vectorized over the
+    problems. Problems that fail (non-positive time of flight, collinear r1 and r2, no convergence) give NaN.
+
+    Parameters
+    ----------
+    r1 : array_like
+        Initial positions (n, 3), or (3,) shared by all problems
+    r2 : array_like
+        Final positions (n, 3), or (3,) shared by all problems
+    tof : array_like
+        Times of flight (n,), or a scalar shared by all problems
+    mu : float
+        Gravitational parameter
+    prograde : bool
+        True for transfers with angular momentum along +z (h_z > 0), False for h_z < 0
+
+    Returns
+    -------
+    v1, v2 : tuple of np.ndarray
+        Velocities (n, 3) at r1 and at r2, NaN where the problem has no solution or did not converge
+    """
+    r1 = np.atleast_2d(np.asarray(r1, dtype=float))
+    r2 = np.atleast_2d(np.asarray(r2, dtype=float))
+    tof = np.atleast_1d(np.asarray(tof, dtype=float))
+    n = max(r1.shape[0], r2.shape[0], tof.shape[0])
+    r1 = np.broadcast_to(r1, (n, 3))
+    r2 = np.broadcast_to(r2, (n, 3))
+    tof = np.broadcast_to(tof, (n,))
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        geometry = _lambertGeometry(r1, r2, prograde)
+        s, lam = geometry[3], geometry[4]
+        t = np.sqrt(2.0 * mu / s**3) * tof
+        x0 = _lambertGuessZeroRev(t, lam)
+        x0 = np.where((tof > 0.0) & (geometry[2] > 0.0) & np.isfinite(geometry[-1][:, 0]), x0, np.nan)
+        x, ok = _lambertHouseholder(t, x0, lam, 0)
+        v1, v2 = _lambertVelocities(x, mu, *geometry)
+    v1[~ok] = np.nan
+    v2[~ok] = np.nan
+    return v1, v2

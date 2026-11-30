@@ -20,6 +20,8 @@ multiple_shooting    : multiple shooting corrector for any ODE (e.g. a periodic 
                        model over many revolutions)
 stationkeeping       : station-keeping building blocks (minimum-norm targeted maneuvers for many states at once,
                        finite difference Jacobian, Gates execution errors)
+gravity_assist       : multiple shooting through a gravity-assist sequence in an ephemeris model (periapsis nodes,
+                       powered flybys, PSIOPT solve and delta-V optimization, seeds from patched conics)
 connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section, and the
                        full connection trajectories
 ftle                 : finite-time Lyapunov exponents
