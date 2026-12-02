@@ -3,7 +3,9 @@
 Candidate examples that build on what the package already has. Each one would also add reusable tools to the package.
 Tools marked "exists" were moved into the package from the current examples.
 Existing examples for reference: `solve_nrho_cr3bp.py`, `lunar_free_return/`, `heteroclinic_lyapunov/`,
-`ballistic_lunar_transfer/`, `nrho_stationkeeping/`, `halo_families/`, and `jupiter_gravity_assist/`.
+`ballistic_lunar_transfer/`, `nrho_stationkeeping/`, `halo_families/`, `jupiter_gravity_assist/`, and
+`nrho_earth_return/` (CR3BP maneuver maps -> EPPR -> J2000; it added `cr3bp_utils/maneuver_maps.py`,
+`models/eppr.py`, `physical_state_function`, and `plotting.writeLinkedHtml`, which the NRHO ideas below can reuse).
 
 ## Top three
 

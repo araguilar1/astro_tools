@@ -102,6 +102,8 @@ src/astro_tools/
     cr3bp_lt.py             # CR3BP with low-thrust (mass + control variables)
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
+    eppr.py                 # Ephemeris Pulsating Rotating model in the time domain: CR3BP seeding, physical
+                            #   states and impulses, exact mapping to body-centered inertial states
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
     ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms, built from SPICE
                             #   or from any ephemeris source (spiceypy or ANISE); unit/epoch conversions,
@@ -123,6 +125,8 @@ src/astro_tools/
     gravity_assist.py       # Multiple shooting through a gravity-assist sequence in an ephemeris model:
                             #   periapsis nodes, powered flybys, PSIOPT solve and delta-V optimization with a
                             #   trust region on the epochs, seeds from patched conics
+    maneuver_maps.py        # Maneuver trees: burn fans, periapsis maps (first periapsis in a radius window,
+                            #   screen hook), osculating true anomaly nodes, flyby perigee estimate
     connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement,
                             #   full connection trajectories
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
@@ -139,7 +143,8 @@ src/astro_tools/
                             #   point-to-curve distance (distanceToPolyline),
                             #   osculating elements, JPL 3-Body API client (Jpl3BodyData)
     plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, the
-                            #   Broucke stability diagram background, and porkchop contours
+                            #   Broucke stability diagram background, porkchop contours, and linked map HTML
+                            #   (click a map point to show its trajectory)
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # High-accuracy DOPRI87 integrator for any ODE, Jet parallel job wrappers
     spice.py                # SPICE kernel download/loading, TDB Julian dates, ephemeris states, body poles,
@@ -158,6 +163,7 @@ examples/
   nrho_stationkeeping/      # 9:2 NRHO in DE440 by multiple shooting, plus a year of orbit maintenance (run.py)
   halo_families/            # L1/L2 Lyapunov -> halo bifurcations -> NRHOs, Broucke stability diagram (run.py)
   jupiter_gravity_assist/   # Earth-Mars-Earth-Jupiter: patched conics -> DE440 full ephemeris, spiceypy and ANISE
+  nrho_earth_return/        # 9:2 NRHO -> Earth: CR3BP maneuver maps -> EPPR -> J2000 ephemeris (run.py)
   data/Orbits/              # Pickle output from the NRHO example
   data/kernels/             # SPICE kernels, downloaded on first use (gitignored)
   output/                   # Example figures (gitignored)
@@ -656,6 +662,32 @@ porkchops, the trajectory in 2D and 3D, the encounters, a delta-V comparison, an
 `examples/output/jupiter_gravity_assist/` (one folder per flavor). The ANISE flavor needs `pip install -e ".[anise]"`;
 `--ephemeris spice` runs the spiceypy flavor alone.
 
+### NRHO to Earth Return, from Maneuver Maps to the Ephemeris Model
+
+`examples/nrho_earth_return/run.py` designs a return from the 9:2 L2 southern NRHO to the Earth's entry interface
+(121.92 km altitude, -6.5 deg flight path angle) with two impulsive burns: an NRHO departure burn and a powered lunar
+flyby.
+
+1. **CR3BP maneuver maps**: the NRHO is discretized at 30 deg steps of osculating true anomaly. From each point,
+   departure burns in evenly spread directions at several magnitudes are propagated to their first perilune (the
+   perilune map, culled to 100-500 km altitude); from each kept perilune, flyby burns are propagated to their first
+   perigee (the perigee map, culled to 5,000 km altitude). The first settings (5-20 m/s, 3-day arcs) find no return:
+   the NRHO's perilune passes prograde over the Moon's north pole, and a flyby cannot turn that motion back toward the
+   Earth. A return needs a retrograde pass on the Moon's leading side, so the search is retuned (up to 400 and 600 m/s,
+   8-day arcs, a patched-conic screen before integrating) and finds 7,739 returns. The cheapest, 320 + 150 m/s, is
+   re-solved to the entry interface (479 m/s; 463 m/s with both burns optimized, which moves the perilune to
+   100 km).
+2. **EPPR model** (the DE440 Earth-Moon frame, pulsating and rotating, with the Sun and planets): the CR3BP design is
+   the initial guess as it stands and is optimized from a fixed NRHO departure point on 1 Jan 2027 to the real entry
+   interface: 311.0 + 144.4 = 455.4 m/s, 5.35 days to entry (about 7.5 m/s less than the same optimization in the
+   CR3BP, at this epoch).
+3. **Earth-centered J2000 ephemeris**: the EPPR solution is transformed exactly and flown uncorrected (0.6 m perilune
+   and 0.7 km entry interface misses), then re-optimized in this frame (same 455.4 m/s) and verified by integration.
+
+The perilune and perigee maps are interactive HTML: click an outlined point to see its trajectory. It runs in about 80 seconds
+and writes the maps, the NRHO departure points, the transfer in all three models, and a `summary.md` to
+`examples/output/nrho_earth_return/`. It uses the NAIF kernels of the free return example.
+
 ### Running Examples
 
 ```bash
@@ -667,6 +699,7 @@ python examples/ballistic_lunar_transfer/run.py
 python examples/nrho_stationkeeping/run.py
 python examples/halo_families/run.py
 python examples/jupiter_gravity_assist/run.py   # both flavors; --ephemeris spice|anise for one
+python examples/nrho_earth_return/run.py
 ```
 
 Examples import the installed `astro_tools` package, so they can be run from any directory. The NRHO example writes

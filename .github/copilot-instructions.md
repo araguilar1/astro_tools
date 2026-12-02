@@ -27,6 +27,8 @@ src/astro_tools/
     cr3bp_lt.py             # CR3BP with low-thrust (mass + control variables)
     cr3bp_st.py             # CR3BP with Sundman Transform (regularization near P2)
     eppr_st.py              # Ephemeris Pulsating Rotating frame with Sundman Transform
+    eppr.py                 # EPPR in the time domain (state [r, v, t]): CR3BP seeding, physical states and
+                            # impulses, exact mapping to body-centered inertial states
     lvlh_cr3bp.py           # Local Vertical Local Horizontal frame for RPO
     ephemeris.py            # DE440 N-body ODE (EphemerisNBody) with consistent indirect terms; from_spice,
                             # from_ephemeris (spiceypy or ANISE source, TabulatedFrame),
@@ -47,6 +49,8 @@ src/astro_tools/
                             # gatesExecutionError
     gravity_assist.py       # FlybyChain (periapsis-to-periapsis multiple shooting in an ephemeris model, ASSET
                             # VectorFunction defects), solveFlybyChain (PSIOPT, epoch trust region), seeds, plane pins
+    maneuver_maps.py        # Maneuver trees: burnFan, periapsisMap (first periapsis, radius window, screen hook),
+                            # ManeuverMap, trueAnomalyNodes, osculatingTrueAnomaly, flybyPerigeeEstimate
     connections.py          # Heteroclinic connections: cut intersections + Newton refinement (findConnections),
                             # connectionTrajectory
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)
@@ -61,7 +65,7 @@ src/astro_tools/
                             # distanceToPolyline,
                             # osculating elements, JPL 3-Body API client (Jpl3BodyData)
     plotting.py             # Plotly trajectory/Poincare plotting, savers, the shared figure style, brouckeDiagram,
-                            # porkchopContours
+                            # porkchopContours, writeLinkedHtml (click a map point to show its trajectory)
     pickle_io.py            # Pickle serialization (writeDataToPkl / readDataFromPkl)
     asset.py                # highAccuracyIntegrator (DOPRI87, any ODE), Jet parallel job wrappers
     spice.py                # SPICE kernel download/loading (never on import), TDB Julian dates, ephemeris states,
@@ -79,6 +83,7 @@ examples/
   nrho_stationkeeping/      # 9:2 NRHO: CR3BP -> DE440 baseline by multiple shooting -> orbit maintenance Monte Carlo
   halo_families/            # L1/L2 Lyapunov -> halo bifurcations -> NRHOs; stability index and Broucke diagram
   jupiter_gravity_assist/   # Earth-Mars-Earth-Jupiter: patched conics -> DE440 full ephemeris; spiceypy and ANISE
+  nrho_earth_return/        # 9:2 NRHO -> Earth: CR3BP maneuver maps -> EPPR -> J2000 ephemeris (two impulses)
   data/Orbits/              # Pickle output from the NRHO example
   data/kernels/             # SPICE kernels downloaded on demand (gitignored)
 ```
@@ -116,6 +121,7 @@ python examples/ballistic_lunar_transfer/run.py   # ~2.5 min
 python examples/nrho_stationkeeping/run.py   # ~5 min
 python examples/halo_families/run.py   # ~20 s
 python examples/jupiter_gravity_assist/run.py   # 3.5-5.5 min, spiceypy and ANISE flavors (pip install -e ".[anise]")
+python examples/nrho_earth_return/run.py   # ~80 s; NRHO -> Earth: CR3BP maneuver maps -> EPPR -> J2000
 ```
 
 Examples are built on the package: an example keeps only its mission-specific design (constants, problem assembly, studies, figures), and anything reusable goes into the package and is imported. Check the package before writing a helper in an example.
