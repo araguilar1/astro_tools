@@ -39,6 +39,7 @@ from mission import (
     H_PERIGEE_MAX,
     H_PERILUNE,
     LD,
+    MU_MOON,
     N_THREADS,
     P1,
     P2,
@@ -56,8 +57,8 @@ from mission import (
 from astro_tools import frames
 from astro_tools.astro import jacobi
 from astro_tools.cr3bp_utils.constraints import flightPathAngleCon, radiusCon
-from astro_tools.cr3bp_utils.maneuver_maps import flybyPerigeeEstimate, periapsisMap, trueAnomalyNodes
-from astro_tools.cr3bp_utils.propagation import radiusEvent
+from astro_tools.cr3bp_utils.maneuver_maps import flybyPerigeeEstimate, periapsisMap
+from astro_tools.cr3bp_utils.propagation import radiusEvent, trueAnomalyNodes
 from astro_tools.cr3bp_utils.solve_periodic_orbit import solvePeriodic
 from astro_tools.cr3bp_utils.stm import monodromyStability
 from astro_tools.utils.asset import highAccuracyIntegrator
@@ -104,7 +105,7 @@ def departureNodes(orbit):
     """NRHO states at the osculating true anomalies ANOMALIES_DEG (list of dicts: anomaly, state, time, hours from
     perilune, distance from the Moon in m).
     """
-    nodes = trueAnomalyNodes(INTEG, orbit["apolune"], orbit["period"], np.radians(ANOMALIES_DEG), EM.mu)
+    nodes = trueAnomalyNodes(EM, INTEG, orbit["apolune"], orbit["period"], np.radians(ANOMALIES_DEG), MU_MOON)
     half = 0.5 * orbit["period"]
     for n in nodes:
         n["hours_from_perilune"] = (n["time"] - half) * EM.tstar / 3600.0

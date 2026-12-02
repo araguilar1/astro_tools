@@ -42,7 +42,7 @@ src/astro_tools/
                             # continueFamily (pseudo-arclength), refineFamily (bifurcations, folds, resonances)
     manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch)
     propagation.py          # Accurate event states for any ODE: plane crossings, apses, radius crossings,
-                            # solveApsisRadius (one-parameter shooting to an apsis radius)
+                            # solveApsisRadius (one-parameter shooting to an apsis radius), trueAnomalyNodes
     multiple_shooting.py    # multipleShooting (minimum-norm Newton, free epochs, any ODE), periodicOrbitNodes,
                             # shootingDefects, shootingTrajectory
     stationkeeping.py       # minimumNormManeuvers (many states at once, shared Jacobian), finiteDifferenceJacobian,
@@ -50,7 +50,7 @@ src/astro_tools/
     gravity_assist.py       # FlybyChain (periapsis-to-periapsis multiple shooting in an ephemeris model, ASSET
                             # VectorFunction defects), solveFlybyChain (PSIOPT, epoch trust region), seeds, plane pins
     maneuver_maps.py        # Maneuver trees: burnFan, periapsisMap (first periapsis, radius window, screen hook),
-                            # ManeuverMap, trueAnomalyNodes, osculatingTrueAnomaly, flybyPerigeeEstimate
+                            # ManeuverMap, flybyPerigeeEstimate
     connections.py          # Heteroclinic connections: cut intersections + Newton refinement (findConnections),
                             # connectionTrajectory
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)

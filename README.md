@@ -117,7 +117,7 @@ src/astro_tools/
                             #   location, branch switching (Lyapunov, halo, ... in any ODE)
     manifolds.py            # Stable/unstable manifolds along periodic orbits (ManifoldBranch)
     propagation.py          # Accurate event states for any ODE (plane crossings, apses, radius crossings),
-                            #   one-parameter shooting to an apsis radius
+                            #   one-parameter shooting to an apsis radius, osculating true anomaly nodes
     multiple_shooting.py    # Multiple shooting corrector for any ODE (minimum-norm Newton, free epochs), seeded
                             #   with patch points along many revolutions of a periodic orbit
     stationkeeping.py       # Station-keeping building blocks: minimum-norm targeted maneuvers for many states,
@@ -126,7 +126,7 @@ src/astro_tools/
                             #   periapsis nodes, powered flybys, PSIOPT solve and delta-V optimization with a
                             #   trust region on the epochs, seeds from patched conics
     maneuver_maps.py        # Maneuver trees: burn fans, periapsis maps (first periapsis in a radius window,
-                            #   screen hook), osculating true anomaly nodes, flyby perigee estimate
+                            #   screen hook), flyby perigee estimate
     connections.py          # Heteroclinic connections: manifold cut intersections + Newton refinement,
                             #   full connection trajectories
     events.py               # ASSET integrator event functions (axis crossings, distance triggers)

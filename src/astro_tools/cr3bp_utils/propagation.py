@@ -18,11 +18,14 @@ propagateToPlane : accurate first crossings of a hyperplane (the polish uses the
 propagateToEvent : accurate state at the first accepted occurrence of any event
 propagateToApsis : accurate state at the first periapsis (or apoapsis) about a point within a radius
 solveApsisRadius : one-parameter shooting: the parameter value whose first apsis is at a target radius (brentq)
+trueAnomalyNodes : states of a periodic CR3BP orbit at given osculating true anomalies about a primary
 """
 
 import numpy as np
 from asset_asrl.VectorFunctions import Arguments as Args
 from scipy.optimize import brentq
+
+from ..utils.general import computeOsculatingElements
 
 
 def planeEvent(index, value):
@@ -415,3 +418,81 @@ def solveApsisRadius(
     if residual > 1.0e-6 * radius or not t_ends[0] - margin <= x[-1] <= t_ends[1] + margin:
         raise RuntimeError(f"solveApsisRadius: converged onto a jump between apses (radius residual {residual:.2e})")
     return p, x
+
+
+def trueAnomalyNodes(ode, integrator, state0, period, anomalies, gm, center="P2", n_samples=4000):
+    """
+    States of a periodic CR3BP orbit at given osculating true anomalies about a primary
+
+    The true anomaly is that of utils.general.computeOsculatingElements. The orbit is sampled densely over one period
+    from state0, the samples bracket each anomaly, and each crossing time is solved with brentq on the re-integrated
+    state. An orbit whose osculating anomaly increases monotonically (e.g. an NRHO about the Moon) has one node per
+    anomaly. Equal anomaly steps are far from equal time steps on an eccentric orbit: an NRHO sweeps most of its
+    anomaly within hours of perilune.
+
+    Parameters
+    ----------
+    ode : asset_asrl.OptimalControl.ODEBase
+        CR3BP ODE (P1, P2, lstar, vstar)
+    integrator : ASSET integrator
+        Integrator of the ODE (see utils.asset.highAccuracyIntegrator)
+    state0 : array_like
+        State on the orbit, [r, v, t] (7)
+    period : float
+        Orbit period
+    anomalies : array_like
+        True anomalies (rad); any value, compared modulo 2 pi
+    gm : float
+        Gravitational parameter of the center, in the dimensional units of ode.lstar and ode.vstar
+    center : str
+        Center of the osculating conic ("P2", "P1", ...; see computeOsculatingElements)
+    n_samples : int
+        Number of samples over the period used to bracket the crossings
+
+    Returns
+    -------
+    nodes : list of dict
+        One per crossing over one period, in the order of anomalies (then time): "anomaly" (rad, as given), "state"
+        (7), "time" (time since state0, in [-1e-6 period, period); a node at state0 may sit a hair before it)
+    """
+    state0 = np.asarray(state0, dtype=float)
+    t0 = state0[6]
+    tol = 1.0e-6 * period  # crossings closer than this are one node
+
+    def anomaly(x):
+        x = np.asarray(x, dtype=float)
+        elems = computeOsculatingElements(x, ode, gm, center)
+        if np.isfinite(elems[5]):
+            return elems[5]
+        # ASSET takes the anomaly from an arccos: NaN when round-off puts its argument past +-1 at an exact apsis
+        a, e = elems[0], elems[1]
+        r = np.linalg.norm(x[0:3] - np.asarray(getattr(ode, center))) * ode.lstar
+        return 0.0 if abs(r - a * (1.0 - e)) <= abs(r - a * (1.0 + e)) else np.pi
+
+    def wrapped(nu, target):
+        return np.angle(np.exp(1j * (nu - target)))
+
+    dense = np.array(integrator.integrate_dense(state0, t0 + period, n_samples))
+    nus = np.array([anomaly(x) for x in dense])
+    nodes = []
+    for target in np.atleast_1d(anomalies):
+        g = wrapped(nus, target)
+
+        def f(t, target=target):
+            return wrapped(anomaly(integrator.integrate(state0, t)), target)
+
+        times = []
+        for i in range(len(dense) - 1):
+            if g[i] == 0.0:
+                times.append(dense[i, 6])
+            elif g[i] * g[i + 1] < 0.0 and abs(g[i] - g[i + 1]) < np.pi:  # a crossing, not the wrap at target + pi
+                times.append(brentq(f, dense[i, 6], dense[i + 1, 6], xtol=1.0e-14, rtol=1.0e-14))
+        # fold the crossings into one period, a crossing just before t0 + period being the node at t0 (the anomaly
+        # from an arccos is good to ~1e-8 rad at an apsis, so a node at a state0 on an apsis can land on either side)
+        rel = sorted(((t - t0 + tol) % period) - tol for t in times)
+        for k, dt in enumerate(rel):
+            if k and dt - rel[k - 1] < tol:
+                continue
+            state = state0.copy() if dt == 0.0 else np.array(integrator.integrate(state0, t0 + dt))
+            nodes.append({"anomaly": float(target), "state": state, "time": dt})
+    return nodes

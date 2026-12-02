@@ -15,7 +15,8 @@ lyapunov             : planar Lyapunov orbits (linear guess, corrector, family c
 continuation         : families of symmetric periodic orbits (pseudo-arclength continuation, bifurcation location,
                        branch switching)
 manifolds            : stable/unstable manifolds of periodic orbits, ManifoldBranch
-propagation          : accurate event states for any ODE (plane crossings, apses, radius crossings)
+propagation          : accurate event states for any ODE (plane crossings, apses, radius crossings), and states
+                       of a periodic orbit at osculating true anomalies
 multiple_shooting    : multiple shooting corrector for any ODE (e.g. a periodic orbit carried into an ephemeris
                        model over many revolutions)
 stationkeeping       : station-keeping building blocks (minimum-norm targeted maneuvers for many states at once,
@@ -23,7 +24,7 @@ stationkeeping       : station-keeping building blocks (minimum-norm targeted ma
 gravity_assist       : multiple shooting through a gravity-assist sequence in an ephemeris model (periapsis nodes,
                        powered flybys, PSIOPT solve and delta-V optimization, seeds from patched conics)
 maneuver_maps        : impulsive burn fans and periapsis maps (maneuver trees with a pre-integration screen),
-                       osculating true anomaly nodes of a periodic orbit, patched-conic flyby perigee estimate
+                       patched-conic flyby perigee estimate
 connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section, and the
                        full connection trajectories
 ftle                 : finite-time Lyapunov exponents

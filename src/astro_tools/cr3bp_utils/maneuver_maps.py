@@ -15,13 +15,11 @@ A level can be screened before any integration with a cheap test of the burned s
 flybyPerigeeEstimate, the patched-conic perigee about P1 after a hyperbolic departure from P2: only the burns it
 passes are integrated, which lets a level try millions of burns.
 
-osculatingTrueAnomaly and trueAnomalyNodes discretize a periodic orbit by the true anomaly of its osculating conic
-about a primary (e.g. departure points of an NRHO).
+The states a level starts from can be any set, e.g. points of a periodic orbit at osculating true anomalies
+(propagation.trueAnomalyNodes).
 
 Functions
 ---------
-osculatingTrueAnomaly : true anomaly of CR3BP rotating states on their osculating conic about a primary
-trueAnomalyNodes      : states of a periodic CR3BP orbit at given osculating true anomalies
 burnFan               : impulsive burns of several magnitudes in evenly spread directions from a state
 flybyPerigeeEstimate  : patched-conic perigee about P1 of CR3BP states leaving P2 (inf if not hyperbolic)
 periapsisMap          : burn fans propagated to their first periapsis about a point, culled to a radius window
@@ -34,101 +32,10 @@ ManeuverMap : one level of a maneuver tree (parents, burns, periapsis states, ra
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import brentq
 
 from .. import frames
-from .. import two_body as tb
 from ..utils.general import generateEvenSphericalPoints
 from .propagation import propagateToApsis
-
-
-def osculatingTrueAnomaly(states, mu, center="P2"):
-    """
-    Compute the true anomaly of CR3BP rotating states on their osculating two-body conic about a primary
-
-    Each state is expressed relative to the primary with its inertial velocity (frames.cr3bpRotatingToInertial at
-    time 0, i.e. in the rotating axes), and the true anomaly follows from the primary's own gravitational parameter
-    (mu for P2, 1 - mu for P1, in CR3BP units).
-
-    Parameters
-    ----------
-    states : array_like
-        Rotating states, shape (6+,) or (n, 6+)
-    mu : float
-        CR3BP mass ratio
-    center : str
-        "P2" (default) or "P1"
-
-    Returns
-    -------
-    nu : float or np.ndarray
-        True anomaly (rad) in (-pi, pi], negative when approaching periapsis
-    """
-    x = np.atleast_2d(np.asarray(states, dtype=float))
-    gm = mu if center == "P2" else 1.0 - mu
-    rel = np.atleast_2d(frames.cr3bpRotatingToInertial(x[:, 0:6], np.zeros(len(x)), mu, center=center))
-    nu = np.array([tb.trueAnomaly(s, gm) for s in rel])
-    return nu if np.ndim(states) > 1 else float(nu[0])
-
-
-def trueAnomalyNodes(integrator, state0, period, anomalies, mu, center="P2", n_samples=4000):
-    """
-    States of a periodic CR3BP orbit at given osculating true anomalies about a primary
-
-    The orbit is sampled densely over one period from state0, the samples bracket each anomaly, and each crossing time
-    is solved with brentq on the re-integrated state. An orbit whose osculating anomaly increases monotonically (e.g.
-    an NRHO about the Moon) has one node per anomaly. Equal anomaly steps are far from equal time steps on an
-    eccentric orbit: an NRHO sweeps most of its anomaly within hours of perilune.
-
-    Parameters
-    ----------
-    integrator : ASSET integrator
-        Integrator of the CR3BP (see utils.asset.highAccuracyIntegrator)
-    state0 : array_like
-        State on the orbit, [r, v, t] (7)
-    period : float
-        Orbit period
-    anomalies : array_like
-        True anomalies (rad); any value, compared modulo 2 pi
-    mu : float
-        CR3BP mass ratio
-    center : str
-        Primary of the osculating conic, "P2" or "P1"
-    n_samples : int
-        Number of samples over the period used to bracket the crossings
-
-    Returns
-    -------
-    nodes : list of dict
-        One per crossing within [0, period) after state0, in the order of anomalies (then time): "anomaly" (rad, as
-        given), "state" (7), "time" (time since state0)
-    """
-    state0 = np.asarray(state0, dtype=float)
-    t0 = state0[6]
-    dense = np.array(integrator.integrate_dense(state0, t0 + period, n_samples))
-    nus = osculatingTrueAnomaly(dense, mu, center)
-
-    def wrapped(nu, target):
-        return np.angle(np.exp(1j * (nu - target)))
-
-    nodes = []
-    for target in np.atleast_1d(anomalies):
-        g = wrapped(nus, target)
-
-        def f(t, target=target):
-            return wrapped(osculatingTrueAnomaly(np.asarray(integrator.integrate(state0, t)), mu, center), target)
-
-        times = []
-        for i in range(len(dense) - 1):
-            if g[i] == 0.0:
-                times.append(dense[i, 6])
-            elif g[i] * g[i + 1] < 0.0 and abs(g[i] - g[i + 1]) < np.pi:  # a crossing, not the wrap at target + pi
-                times.append(brentq(f, dense[i, 6], dense[i + 1, 6], xtol=1.0e-14, rtol=1.0e-14))
-        for t in sorted(times):
-            if t - t0 < period * (1.0 - 1.0e-9):  # a node at t0 is not repeated one period later
-                state = state0.copy() if t == t0 else np.array(integrator.integrate(state0, t))
-                nodes.append({"anomaly": float(target), "state": state, "time": t - t0})
-    return nodes
 
 
 def burnFan(state, magnitudes, directions):
