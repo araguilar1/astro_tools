@@ -21,7 +21,9 @@ model also converts between model units, SI, and epochs, gives the perturbing bo
 or as ASSET interpolated functions of model time for use in constraints), maps whole trajectories to and from a CR3BP
 through the instantaneous rotating frame (to seed ephemeris corrections with CR3BP solutions, in a model centered on
 either primary), and expresses positions in the instantaneous axes of any body pair (e.g. the Earth-Moon or Sun-Earth
-rotating view of a trajectory). The SI helpers assume the frame was built in SI units (m, m^3/s^2), the units the
+rotating view of a trajectory). physical_state_function gives states relative to the central body or a perturbing
+body as an ASSET function of the phase state (the same method as CR3BP's and EPPR's). The SI helpers assume the
+frame was built in SI units (m, m^3/s^2), the units the
 ephemeris sources return.
 
 Classes
@@ -257,6 +259,28 @@ class EphemerisNBody(ODEBase, TwoBodyFrame):
         """
         table = self.Frame.GetSpiceBodyTable(name, self.table_points if n is None else n)
         return ast.OptimalControl.InterpFunction_6(table).vf()
+
+    def physical_state_function(self, center=None):
+        """
+        ASSET function of a model state giving its state relative to the central body or a perturbing body
+
+        The same method as CR3BP.physical_state_function and EPPR.physical_state_function, so a boundary condition
+        written with it works in all three models (e.g. radiusCon(r).eval(f.head3())).
+
+        Parameters
+        ----------
+        center : str, optional
+            SPICE name of a perturbing body (default: the central body)
+
+        Returns
+        -------
+        func : asset_asrl.VectorFunctions.VectorFunction
+            Input [r, v, t] (7), output [r - r_body(t), v - v_body(t)] (6), non-dimensional
+        """
+        X = ast.VectorFunctions.Arguments(7)
+        if center is None or center.upper() == self.central.upper():
+            return X.head(6)
+        return X.head(6) - self.body_state_function(center).eval(X[6])
 
     def _cr3bp_center(self, primary, secondary):
         """CR3BP center name ("P1" or "P2") of the model's central body; ValueError if it is neither primary."""

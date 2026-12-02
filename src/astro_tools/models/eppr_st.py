@@ -2,6 +2,7 @@
 eppr_st.py
 
 Copy of the base ASSET Ephemeris Pulsating Rotating (EPPR) Frame with a Sundman Transform Implementation.
+EPPREOMs(..., sundman=False) gives the time-domain equations that eppr.EPPR is built on.
 
 Classes
 -------
@@ -523,7 +524,9 @@ class EPPR_ST_Frame(CR3BPFrame):
         self.P1_PoleVectors = self.GetPoleVectors("IAU_" + self.P1name, len(self.P1Data))
         self.P1_PoleFunc = oc.InterpFunction_3(oc.LGLInterpTable(3, self.P1_PoleVectors, len(self.P1Data))).vf()
 
-    def EPPREOMs(self, r, v, t, otherGaccs=[], otherAccs=[], otherEOMs=[], ActiveAltBodies="All", Enable_J2=False):
+    def EPPREOMs(
+        self, r, v, t, otherGaccs=(), otherAccs=(), otherEOMs=(), ActiveAltBodies="All", Enable_J2=False, sundman=True
+    ):
         """
         Compute the equations of motion for the EPPR model.
 
@@ -545,12 +548,16 @@ class EPPR_ST_Frame(CR3BPFrame):
             "All" to include every added alternate body, or a list of alternate body names, by default "All".
         Enable_J2 : bool, optional
             Enable J2 effect, by default False.
+        sundman : bool, optional
+            Sundman-transformed equations (derivatives with respect to s, dt/ds = |r - P2|, time appended as a
+            state), by default True; False gives the time-domain equations [v, acc] (EPPR).
 
         Returns
         -------
         array_like
-            Stacked array of velocity, acceleration, and ST.
+            Stacked array of velocity, acceleration, and ST (sundman), or of velocity and acceleration.
         """
+        otherGaccs, otherAccs, otherEOMs = list(otherGaccs), list(otherAccs), list(otherEOMs)
         ST = vf.norm(r - self.P2)
 
         Gscale = self.GscaleFunc.eval(t)
@@ -583,8 +590,9 @@ class EPPR_ST_Frame(CR3BPFrame):
         Pulseacc1 = (RelVec) * Rscale
         Pulseacc2 = (v) * Vscale
         acc = vf.sum([Grav, Wacc, Wdotacc, BCacc, Pulseacc1, Pulseacc2] + otherAccs)
-        func = vf.stack([v * ST, acc * ST, ST])
-        return func
+        if not sundman:
+            return vf.stack([v, acc] + otherEOMs)
+        return vf.stack([v * ST, acc * ST, ST] + otherEOMs)
 
     def J2_ACC(self, r, t):
         """

@@ -2,7 +2,8 @@
 cr3bp.py
 
 Copy of the base ASSET Circular Restricted Three-Body Problem (CR3BP), but allows users to specify mu, l*, and t*
-(directly, or from the primaries' gravitational parameters and distance with CR3BP.from_gm)
+(directly, or from the primaries' gravitational parameters and distance with CR3BP.from_gm), plus the inertial state
+relative to a primary as an ASSET function (CR3BP.physical_state_function) for boundary conditions
 
 Classes
 -------
@@ -345,3 +346,26 @@ class CR3BP(ODEBase, CR3BPFrame):
             mu = gm2 / (gm1 + gm2) and tstar = sqrt(lstar^3 / (gm1 + gm2)), so the frame turns at unit rate
         """
         return cls(gm2 / (gm1 + gm2), lstar, np.sqrt(lstar**3 / (gm1 + gm2)))
+
+    def physical_state_function(self, center="P1"):
+        """
+        ASSET function of a rotating state giving its inertial state relative to a primary, in the rotating axes
+
+        Position s = r - center and inertial velocity v + z_hat x s (non-dimensional), as frames.cr3bpRotatingToInertial
+        at time 0. Its norms and dot products are the inertial ones, so it feeds the constraint builders of
+        cr3bp_utils.constraints (e.g. flightPathAngleCon(fpa).eval(f)). EPPR and EphemerisNBody have the same method,
+        so a boundary condition written with it works in all three models.
+
+        Parameters
+        ----------
+        center : str
+            "P1" or "P2"
+
+        Returns
+        -------
+        func : asset_asrl.VectorFunctions.VectorFunction
+            Input [r, v, t] (7), output [s, v + z_hat x s] (6)
+        """
+        X = Args(7)
+        s = X.head3() - np.asarray(self.P1 if center == "P1" else self.P2, dtype=float)
+        return vf.stack([s, X.segment3(3) + vf.stack([-1.0 * s[1], s[0], 0.0 * s[0]])])

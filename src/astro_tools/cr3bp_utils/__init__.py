@@ -22,6 +22,8 @@ stationkeeping       : station-keeping building blocks (minimum-norm targeted ma
                        finite difference Jacobian, Gates execution errors)
 gravity_assist       : multiple shooting through a gravity-assist sequence in an ephemeris model (periapsis nodes,
                        powered flybys, PSIOPT solve and delta-V optimization, seeds from patched conics)
+maneuver_maps        : impulsive burn fans and periapsis maps (maneuver trees with a pre-integration screen),
+                       osculating true anomaly nodes of a periodic orbit, patched-conic flyby perigee estimate
 connections          : heteroclinic/homoclinic connections from intersecting manifold cuts on a section, and the
                        full connection trajectories
 ftle                 : finite-time Lyapunov exponents

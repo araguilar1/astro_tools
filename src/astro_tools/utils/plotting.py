@@ -29,9 +29,12 @@ circlePoints : points on a circle
 arrow        : arrow annotation in data coordinates
 brouckeDiagram : Broucke stability diagram background (bifurcation lines, complex-quadruplet parabola, stable region)
 porkchopContours : labeled contour lines of a porkchop quantity over departure and arrival dates
+writeLinkedHtml  : interactive HTML in which clicking a point of a map trace shows the trace linked to it (e.g. the
+                   trajectory of a Poincare map point)
 """
 
 import importlib.util
+import json
 from pathlib import Path
 
 import numpy as np
@@ -920,3 +923,53 @@ def porkchopContours(
         ),
         row=row, col=col,
     )  # fmt: skip
+
+
+def writeLinkedHtml(fig: go.Figure, path, links: dict, initial=None) -> Path:
+    """
+    Write a figure as interactive HTML in which clicking a point of a map trace shows the trace linked to that point
+
+    The linked traces (e.g. the trajectory behind each point of a Poincare or periapsis map) should be added hidden
+    (visible=False); a click on a point hides the previously shown one and shows the point's own. Points linked to
+    None show nothing. Hover and the legend work as usual.
+
+    Parameters
+    ----------
+    fig : go.Figure
+        Figure holding the map traces and the linked traces
+    path : str or Path
+        Output path (".html")
+    links : dict
+        Map trace index -> list with one entry per point of that trace: the index of the linked trace, or None
+    initial : int, optional
+        Linked trace shown when the page opens
+
+    Returns
+    -------
+    path : pathlib.Path
+    """
+    path = Path(path)
+    if initial is not None:
+        fig.data[initial].visible = True
+    table = {int(k): [None if v is None else int(v) for v in vals] for k, vals in links.items()}
+    linked = sorted({v for vals in table.values() for v in vals if v is not None})
+    script = "\n".join(
+        [
+            "var gd = document.getElementById('{plot_id}');",
+            f"var links = {json.dumps(table)};",
+            f"var linked = {json.dumps(linked)};",
+            f"var shown = {json.dumps(initial)};",
+            "gd.on('plotly_click', function (ev) {",
+            "  var p = ev.points[0];",
+            "  var row = links[p.curveNumber];",
+            "  if (!row) { return; }",
+            "  var target = row[p.pointNumber];",
+            "  if (target === null || target === undefined || target === shown) { return; }",
+            "  var vis = linked.map(function (i) { return i === target; });",
+            "  Plotly.restyle(gd, {visible: vis}, linked);",
+            "  shown = target;",
+            "});",
+        ]
+    )
+    fig.write_html(path, include_plotlyjs="cdn", auto_open=False, post_script=script)
+    return path
